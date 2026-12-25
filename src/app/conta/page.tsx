@@ -1,0 +1,109 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { money } from "@/lib/money";
+import { paymentTestLabel } from "@/lib/payment-labels";
+import { labelOf } from "@/lib/format";
+import AddressBook, { type Address } from "@/components/AddressBook";
+
+type User = { name: string; email: string; phone: string; active: boolean };
+type Order = { id: string; number: number; status: string; paymentStatus: string; paymentMethod?: string; totalCents: number; shippingCents: number; shippingName: string; mpPreferenceId?: string; createdAt: string; items: { productName: string; size: string; color: string; quantity: number }[] };
+export default function AccountPage() {
+  const [user,setUser] = useState<User | null>(null);
+  const [orders,setOrders] = useState<Order[]>([]);
+  const [addresses,setAddresses] = useState<Address[]>([]);
+  const [message,setMessage] = useState("");
+  const [loading,setLoading] = useState(true);
+  const [checking,setChecking] = useState("");
+  const [cancelId,setCancelId] = useState("");
+  const [liveLinks,setLiveLinks] = useState<Record<string,string>>({});
+  const [retry,setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { cache: "no-store" as const, signal: controller.signal };
+    setLoading(true); setMessage("");
+    async function load() {
+      try {
+        const r = await fetch("/api/auth/me", options), data = await r.json();
+        if (!r.ok) throw new Error("Não foi possível verificar sua conta.");
+        if (!data.user?.active) { setUser(null); return; }
+        setUser(data.user);
+        const [ar,or] = await Promise.all([fetch("/api/addresses", options),fetch("/api/orders?mine=1", options)]);
+        const [a,o] = await Promise.all([ar.json(),or.json()]);
+        if (!ar.ok || !or.ok) throw new Error(a.error || o.error || "Não foi possível carregar sua conta.");
+        if (!controller.signal.aborted) { setAddresses(a.addresses || []); setOrders(o.orders || []); }
+      } catch (e) { if (!controller.signal.aborted) setMessage(e instanceof Error ? e.message : "Falha ao carregar a conta."); }
+      finally { if (!controller.signal.aborted) setLoading(false); }
+    }
+    void load();
+    return () => controller.abort();
+  },[retry]);
+  async function check(id: string) {
+    setChecking(id);setMessage("");
+    try {
+      const r = await fetch(`/api/payments/test/${id}`,{method:"POST"});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Falha ao consultar o teste.");
+      setOrders(old => old.map(o => o.id === id ? {...o,paymentStatus:d.paymentStatus,paymentMethod:d.paymentMethod} : o));
+      setMessage("Resultado do teste atualizado.");
+    } catch(e) { setMessage(e instanceof Error ? e.message : "Falha ao consultar."); }
+    finally { setChecking(""); }
+  }
+  async function liveAction(id: string, action: "check" | "resume" | "cancel") {
+    if (checking) return;
+    setChecking(id); setMessage(""); setCancelId("");
+    try {
+      const r = await fetch("/api/payments/live/" + id, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action })
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Não foi possível consultar a cobrança.");
+      setOrders(old => old.map(o => o.id === id ? { ...o, status: d.status, paymentStatus: d.paymentStatus, paymentMethod: d.paymentMethod } : o));
+      setLiveLinks(old => {
+        const next = { ...old }; delete next[id];
+        if (action === "resume" && typeof d.checkoutUrl === "string") next[id] = d.checkoutUrl;
+        return next;
+      });
+      setMessage(d.review || d.paymentStatus === "REVISAO" ? "Pagamento em conferência. Não pague novamente; fale com a loja." :
+        d.paymentStatus === "APROVADO" ? "Pagamento confirmado!" :
+        d.status === "CANCELADO" ? "Pedido encerrado pelo Mercado Pago." :
+        d.checkoutUrl ? "Checkout disponível no pedido. Clique em Pagar com Mercado Pago." :
+        "Pagamento ainda não confirmado. Consulte novamente mais tarde.");
+    } catch(e) { setMessage(e instanceof Error ? e.message : "Falha ao consultar pagamento."); }
+    finally { setChecking(""); }
+  }
+  if (loading) return <section className="section page-container"><h1>Minha conta</h1><p role="status">Carregando...</p></section>;
+  if (!user) return <section className="section page-container"><h1>Minha conta</h1>{message && <p role="alert">{message}</p>}<p>Entre para consultar seus pedidos e endereços.</p><Link className="button" href="/login">Entrar</Link></section>;
+  return <section className="section page-container">
+    <nav aria-label="Localização atual" style={{ marginBottom: 20 }}><Link href="/">Início</Link> › <span aria-current="page">Minha conta</span></nav>
+    <span className="eyebrow">ÁREA DO CLIENTE</span><h1 className="page-title">Olá, {user.name}</h1>
+    {message && <p className="notice-card" role="status">{message} <button type="button" className="button button-outline button-small" onClick={() => setRetry(n=>n+1)}>Atualizar conta</button></p>}
+    <div className="account-grid">
+      <div className="panel-card"><h2>Meus dados</h2><p>{user.name}</p><p>{user.email}</p><p>{user.phone}</p><Link className="button button-outline" href="/favoritos">Ver meus favoritos</Link></div>
+      <div className="panel-card" id="enderecos"><h2>Meus endereços</h2><AddressBook addresses={addresses} user={user} onChange={list => setAddresses(list)}/><p style={{marginTop:14}}><Link className="button button-outline" href="/carrinho">Voltar à sacola</Link></p></div>
+    </div>
+    <div className="panel-card orders-panel"><h2>Meus pedidos</h2>
+      {orders.length ? orders.map(o => <div className="order-row" key={o.id}><div>
+        <strong>{o.status === "TESTE" ? "Teste" : "Pedido"} #{o.number}</strong><small>{new Date(o.createdAt).toLocaleDateString("pt-BR")} · {o.status === "TESTE" ? paymentTestLabel(o.paymentStatus) : labelOf(o.status)}</small>
+        <small>{o.items.map(i=>`${i.productName} (${i.size}/${i.color}) × ${i.quantity}`).join(", ")}</small>
+        <small>{o.shippingName} · Frete {money(o.shippingCents)}</small>
+        {o.status === "TESTE" && <><small>Simulação: não será enviada.</small><button type="button" className="button button-outline button-small" disabled={!!checking || !o.mpPreferenceId} onClick={()=>check(o.id)}>{checking===o.id ? "Consultando..." : "Consultar resultado do teste"}</button></>}
+        {o.id.startsWith("mp-live-") && <>
+          <small>Pagamento: {labelOf(o.paymentStatus)}{o.paymentMethod ? " · " + labelOf(o.paymentMethod) : ""}</small>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+            {o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && <>
+              <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "resume")}>Retomar pagamento</button>
+              {liveLinks[o.id] && <a className="button button-small" href={liveLinks[o.id]}>Pagar com Mercado Pago</a>}
+              {cancelId !== o.id ? <button type="button" className="button button-outline button-small" disabled={!!checking || !o.mpPreferenceId} onClick={() => setCancelId(o.id)}>Solicitar cancelamento</button> : <>
+                <span>Cancelar esta compra?</span>
+                <button type="button" className="button button-small" disabled={!!checking} onClick={() => liveAction(o.id, "cancel")}>Confirmar cancelamento</button>
+                <button type="button" className="button button-outline button-small" onClick={() => setCancelId("")}>Voltar</button>
+              </>}
+            </>}
+            <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "check")}>{checking===o.id ? "Consultando..." : "Consultar pagamento"}</button>
+          </div>
+        </>}
+      </div><strong>{money(o.totalCents)}</strong></div>) : <p>Você ainda não realizou pedidos.</p>}
+    </div>
+  </section>;
+}

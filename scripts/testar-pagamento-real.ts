@@ -1,0 +1,157 @@
+// Uses a fresh TEMPORARY SQLite file. No Mercado Pago or production DB access.
+// Run from the directory containing package.json: npx tsx scripts/testar-estoque.ts
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import type { PrismaClient } from "../src/generated/prisma/client";
+import { createPrismaClient } from "../src/lib/prisma-factory";
+import type { ReservedOrderDraft } from "../src/lib/order-inventory";
+import { reserveLiveDraft, resumeLiveOrder, applyLiveRemote, cancelLiveOrder } from "../src/lib/mp-live-order";
+import { localLiveId } from "../src/lib/mp-live-core";
+import { LIVE_ORIGIN, type LiveConfig } from "../src/lib/mp-live-config";
+import type { liveProvider } from "../src/lib/mp-live-provider";
+
+const requireLocal = createRequire(import.meta.url);
+const dir = mkdtempSync(join(tmpdir(), "amora-checkout-real-"));
+const dbPath = join(dir, "estoque.sqlite");
+const schemaPath = join(dir, "schema.prisma");
+const dbUrl = "file:" + dbPath.replace(/\\/g, "/");
+let db: PrismaClient | undefined;
+let second: PrismaClient | undefined;
+const txOptions = { maxWait: 10000, timeout: 20000 };
+
+async function main() {
+  const original = readFileSync(resolve("prisma/schema.prisma"), "utf8");
+  // Use an explicit config and schema in the isolated directory.
+  if (!/provider\s*=\s*"sqlite"/.test(original) || /url\s*=\s*env\("DATABASE_URL"\)/.test(original))
+    throw new Error("Schema Prisma 7 inesperado; teste interrompido por segurança.");
+  writeFileSync(schemaPath, original);
+  const configPath = join(dir, "prisma.config.ts");
+  writeFileSync(configPath, "export default " + JSON.stringify({
+    schema: schemaPath, datasource: { url: dbUrl },
+  }) + ";\n");
+  const cli = resolve("node_modules/prisma/build/index.js");
+  const command = spawnSync(process.execPath, [cli, "migrate", "diff", "--from-empty", "--to-schema", schemaPath, "--script", "--config", configPath], {
+    cwd: dir, env: { ...process.env, DATABASE_URL: dbUrl, PRISMA_HIDE_UPDATE_MESSAGE: "1" },
+    encoding: "utf8", timeout: 120000,
+  });
+  if (command.error || command.status !== 0)
+    throw new Error("Não foi possível criar o SQLite temporário. " + (command.error?.message || command.stderr || command.stdout || "Prisma falhou"));
+  // Apply the generated DDL to the fresh temporary file using Node 24 SQLite.
+  // No migrate/reset/db push command ever targets the store's own database.
+  const { DatabaseSync } = requireLocal("node:sqlite") as {
+    DatabaseSync: new (filename: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: (string | number)[]): unknown }; close(): void };
+  };
+  const fixture = new DatabaseSync(dbPath);
+  const legacyMs = Date.parse("2026-01-15T12:34:56.789Z");
+  try {
+    fixture.exec(command.stdout);
+    fixture.prepare('INSERT INTO "User" ("id","name","email","passwordHash","createdAt","updatedAt") VALUES (?,?,?,?,?,?)')
+      .run("legacy-user", "Fixture de data antiga", "legacy@amora.invalid", "SIMULACAO-ISOLADA", legacyMs, legacyMs);
+  } finally { fixture.close(); }
+  db = createPrismaClient({ path: dbPath });
+  second = createPrismaClient({ path: dbPath });
+  const p = db;
+  const q = second;
+  // Check the actual opened path before making ANY writes via Prisma Client.
+  for (const client of [p, q]) {
+    const paths = await client.$queryRawUnsafe<{ name: string; file: string }[]>("PRAGMA database_list");
+    const mainDb = paths.find(entry => entry.name === "main")?.file;
+    if (!mainDb || realpathSync(mainDb) !== realpathSync(dbPath))
+      throw new Error("Banco não é o SQLite temporário. Nenhum teste será executado.");
+  }
+  console.log("SQLite temporário confirmado. Banco da loja não será utilizado.");
+
+  const config: LiveConfig = { token:"APP_USR-FAKE-FIXTURE-ONLY", secret:"FAKE-SECRET-ONLY", sellerId:"123456", applicationId:"987654", origin:LIVE_ORIGIN };
+  const category = await p.category.create({data:{name:"Teste",slug:"teste"}});
+  const product = await p.product.create({data:{name:"Scrub ficticio",slug:"teste",description:"Fixture",categoryId:category.id,gender:"feminino",sku:"TEST",priceCents:12000,saleCents:12000}});
+  const variant = await p.productVariant.create({data:{productId:product.id,sku:"VAR",size:"P",color:"Vinho",stock:5}});
+  const users = await Promise.all(["a","b","c"].map(n=>p.user.create({data:{name:n,email:n+"@amora.invalid",passwordHash:"FAKE"}})));
+  const draft = (user: typeof users[number], attempt:string, qty:number):ReservedOrderDraft => ({
+    id:localLiveId(user.id,attempt),userId:user.id,
+    items:[{variantId:variant.id,sku:variant.sku,productName:product.name,size:variant.size,color:variant.color,unitCents:12000,quantity:qty}],
+    subtotalCents:12000*qty, totalCents:12000*qty, shippingCents:0,
+    shippingProvider:"RETIRADA",shippingName:"Retirada",shippingMinDays:0,shippingMaxDays:0,addressSnapshot:"{}"
+  });
+  const stock = async () => (await p.productVariant.findUniqueOrThrow({where:{id:variant.id}})).stock;
+  const reserve = (d:ReservedOrderDraft,user:typeof users[number]) => p.$transaction(tx=>reserveLiveDraft(tx,d,user.email,config),txOptions);
+  type Remote = Record<string,unknown>;
+  const remotes = new Map<string, Remote>();
+  let counter=0, now=Date.now(), failCreate=false;
+  const createRemote = (d:{id:string;totalCents:number}) => {
+    const id = "ORDSIMULATED" + String(++counter).padStart(6,"0");
+    const remote = {id,external_reference:d.id,type:"online",processing_mode:"manual",user_id:config.sellerId,
+      integration_data:{application_id:config.applicationId},currency:"BRL",country_code:"BRA",total_amount:(d.totalCents/100).toFixed(2),
+      total_paid_amount:"0.00",status:"created",status_detail:"created",last_updated_date:new Date(++now).toISOString(),
+      checkout_url:"https://www.mercadopago.com.br/checkout/v1/redirect?order_id="+id};
+    remotes.set(id,remote);
+    return remote;
+  };
+  const update = (id:string, patch:Remote) => {
+    const r = {...remotes.get(id)!,...patch,last_updated_date:new Date(++now).toISOString()};
+    remotes.set(id,r); return r;
+  };
+  const provider:ReturnType<typeof liveProvider> = {
+    async assertSeller(){},
+    async create(d){const r=createRemote(d); if(failCreate) throw new Error("Resposta perdida"); return r;},
+    async get(id){return remotes.get(id)!;},
+    async cancel(id){return update(id,{status:"canceled",status_detail:"canceled"});}
+  };
+  const d1=draft(users[0],"1",2);
+  const first=await reserve(d1,users[0]);
+  assert.equal(await stock(),3);
+  assert.equal((await reserve(d1,users[0])).reused,true);
+  await assert.rejects(()=>reserve(draft(users[0],"other",1),users[0]));
+  assert.equal(await stock(),3);
+  const opened=await resumeLiveOrder(p,first.order,config,provider,true);
+  assert.ok("checkoutUrl" in opened && opened.checkoutUrl);
+  const linked=await p.order.findUniqueOrThrow({where:{id:d1.id},include:{items:true}});
+  const rid=linked.mpPreferenceId!;
+  assert.equal(counter,1);
+  await resumeLiveOrder(p,linked,config,provider,true);
+  assert.equal(counter,1);
+  const old=remotes.get(rid)!;
+  await assert.rejects(()=>applyLiveRemote(p,{...old,total_amount:"1.00"},config,rid));
+  await assert.rejects(()=>applyLiveRemote(p,{...old,user_id:"999"},config,rid));
+  const paid=update(rid,{status:"processed",status_detail:"accredited",total_paid_amount:"240.00"});
+  assert.equal((await applyLiveRemote(p,paid,config,rid))?.paymentStatus,"APROVADO");
+  await applyLiveRemote(p,paid,config,rid);
+  assert.equal((await applyLiveRemote(p,old,config,rid))?.paymentStatus,"APROVADO");
+  assert.equal(await stock(),3);
+  assert.equal((await applyLiveRemote(p,update(rid,{status:"refunded",status_detail:"refunded"}),config,rid))?.paymentStatus,"REVISAO");
+  assert.equal(await stock(),3);
+  console.log("1. Reserva unica, retry sem duplicar, aprovacao e refund sem reposicao automatica aprovados.");
+  const d2=draft(users[1],"2",1);
+  const secondOrder=await reserve(d2,users[1]);
+  await resumeLiveOrder(p,secondOrder.order,config,provider,true);
+  const linked2=await p.order.findUniqueOrThrow({where:{id:d2.id},include:{items:true}});
+  assert.equal(await stock(),2);
+  assert.equal((await cancelLiveOrder(p,linked2,config,provider))?.status,"CANCELADO");
+  assert.equal(await stock(),3);
+  await applyLiveRemote(p,await provider.get(linked2.mpPreferenceId!),config,linked2.mpPreferenceId!);
+  assert.equal(await stock(),3);
+  console.log("2. Cancelamento confirmado e duplicata do evento devolveram estoque uma unica vez.");
+  const d3=draft(users[2],"3",1);
+  const third=await reserve(d3,users[2]);
+  failCreate=true;
+  await assert.rejects(()=>resumeLiveOrder(p,third.order,config,provider,true));
+  assert.equal(await stock(),2);
+  const rid3="ORDSIMULATED"+String(counter).padStart(6,"0");
+  const remote3=remotes.get(rid3)!;
+  await assert.rejects(()=>applyLiveRemote(p,{...remote3,checkout_url:"https://invalid.example/"},config,rid3));
+  assert.equal((await p.order.findUniqueOrThrow({where:{id:d3.id}})).mpPreferenceId,null);
+  await applyLiveRemote(p,remote3,config,rid3);
+  const expires=update(rid3,{status:"expired",status_detail:"expired"});
+  assert.equal((await applyLiveRemote(p,expires,config,rid3))?.paymentStatus,"EXPIRADO");
+  await applyLiveRemote(p,expires,config,rid3);
+  assert.equal(await stock(),3);
+  console.log("3. Resposta perdida preservou reserva; evento recuperou ID; expiracao restituiu estoque uma unica vez.");
+  console.log("OK: checkout real validado com provedor FICTICIO. Nenhuma cobranca real ou dado da loja foi utilizado.");
+}
+main().catch(error=>{console.error(error); process.exitCode=1;}).finally(async()=>{
+  await db?.$disconnect(); await second?.$disconnect();
+  try { rmSync(dir,{recursive:true,force:true}); } catch { console.warn("Banco temporario nao removido."); }
+});

@@ -1,0 +1,31 @@
+.form { scroll-margin-top: 150px; }
+.form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.editing { color: var(--plum); background: #f8e8ef; padding: 8px 12px; border-radius: 6px; font-weight: 600; }
+.hint { font-size: 12px; color: var(--muted); margin: 8px 0; }
+.success, .error { scroll-margin-top: 150px; margin: 12px 0; padding: 14px 16px; border: 1px solid; border-radius: 8px; }
+.success { background: #edf9f1; color: #21643b; border-color: #badcc8; }
+.error { background: #fff0f1; color: #9c263a; border-color: #e6b1ba; }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; }
+.photo { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.photo img { width: 100%; aspect-ratio: 1; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
+.photoRemove { font-size: 12px; color: #a12c42; background: transparent; border: 0; text-decoration: underline; padding: 3px; }
+.actions { display: flex !important; flex-direction: row !important; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px !important; flex-shrink: 0; }
+.editButton, .deleteButton, .danger { padding: 8px 16px; border-radius: 999px; min-height: 38px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.editButton { background: transparent; border: 1px solid var(--plum); color: var(--plum); }
+.editButton:hover:not(:disabled) { background: #f3e3e7; }
+.deleteButton { border: 1px solid #a12c42; background: transparent; color: #a12c42; }
+.deleteButton:hover:not(:disabled) { background: #fff0f1; }
+.dialog { width: min(calc(100% - 32px), 460px); max-height: calc(100% - 32px); margin: auto; padding: 32px; border: 1px solid var(--line); border-radius: 18px; background: #fff; color: var(--ink); box-shadow: 0 25px 75px #3d203240; }
+.dialog::backdrop { background: #3015238f; }
+.dialog h2 { font: 400 42px/1.1 'Great Vibes', cursive; color: var(--plum); margin: 0 0 18px; }
+.dialog p { font-size: 15px; margin: 0 0 20px; }
+.dialogActions { display: flex; flex-wrap: wrap; gap: 12px; }
+.dialogActions > button { flex: 1; min-height: 46px; white-space: normal; }
+.danger { background: #a12c42; color: #fff; border: 1px solid #a12c42; }
+.danger:hover:not(:disabled) { background: #852235; border-color: #852235; }
+.editButton:focus-visible, .deleteButton:focus-visible, .danger:focus-visible, .photoRemove:focus-visible { outline: 3px solid #b76e8b; outline-offset: 3px; }
+@media (max-width: 520px) {
+  .form { scroll-margin-top: 190px; }
+  .actions { flex-direction: column !important; align-items: stretch; }
+  .dialog { padding: 24px; }
+}

@@ -1,0 +1,45 @@
+.active {
+  color: var(--plum) !important;
+  font-weight: 700;
+  text-decoration: underline !important;
+  text-decoration-thickness: 2px !important;
+  text-underline-offset: 7px;
+}
+.active:focus-visible, .breadcrumb a:focus-visible {
+  outline: 2px solid var(--rose);
+  outline-offset: 5px;
+}
+.detailSection { padding-top: 36px; }
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 28px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.breadcrumb a { color: var(--plum); text-decoration: underline; text-underline-offset: 3px; }
+.current { color: var(--plum); font-weight: 600; overflow-wrap: anywhere; }
+.buyForm { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.choices { border: 0; padding: 0; margin: 0; min-width: 0; }
+.choices legend { font-size: 14px; }
+.choices :global(.variant-list) { margin-bottom: 4px; }
+.choices :global(.variant.selected) { background: var(--plum); color: #fff; border-color: var(--plum); }
+.choices :global(.variant):focus-visible { outline: 2px solid var(--rose); outline-offset: 3px; }
+.hint { font-size: 13px; color: var(--plum); margin: 0 0 12px; }
+.buyRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.buyRow :global(.quantity-input) { margin: 0; width: 88px; height: 48px; }
+.buyRow :global(.button) { flex: 1; min-height: 48px; min-width: 160px; white-space: normal; }
+.buyRow :global(.button:disabled) { background: #e6d1d9; color: #654557; border-color: #e6d1d9; opacity: 1; }
+.success, .error { padding: 12px 15px; border: 1px solid; border-radius: 8px; font-size: 14px; margin-top: 10px; }
+.success { background: #edf9f1; border-color: #badcc8; color: #21643b; }
+.success p { margin: 0; }
+.success a { display: inline-block; font-weight: 600; text-decoration: underline; margin-top: 6px; }
+.error { background: #fff0f1; border-color: #e6b1ba; color: #9c263a; }
+.error p { margin: 0; }
+@media (max-width: 640px) {
+  .detailSection { padding-top: 25px; }
+  .breadcrumb { margin-bottom: 20px; font-size: 13px; }
+  .buyRow :global(.button) { min-width: 140px; }
+}

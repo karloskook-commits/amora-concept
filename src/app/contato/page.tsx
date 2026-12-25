@@ -1,0 +1,1 @@
+export default function ContactPage(){return <section className="section page-container"><span className="eyebrow">FALE COM A AMORA</span><h1 className="page-title">Contato</h1><p>Entre em contato pelos canais oficiais da Amora Concept.</p><p>WhatsApp e Instagram: configure os links e dados oficiais da loja antes de publicar.</p></section>;}

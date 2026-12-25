@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { localLiveId, verifyLiveOrder, liveCheckoutUrl, liveDecision } from "./mp-live-core";
+import { localTestId } from "./mp-test-core";
+
+const localId = localLiveId("customer-1", "attempt-1");
+const id = "ORD01TESTFIXTURELIVE";
+const expected = { localId, totalCents: 3590, sellerId: "123456789", applicationId: "987654321", remoteId: id };
+const remote = {
+  id, external_reference: localId, type: "online", processing_mode: "manual",
+  user_id: "123456789", integration_data: { application_id: "987654321" },
+  currency: "BRL", country_code: "BRA", total_amount: "35.90", total_paid_amount: "0.00",
+  status: "created", status_detail: "created",
+  checkout_url: "https://www.mercadopago.com.br/checkout/v1/redirect?order_id=" + id,
+};
+
+test("referencia local real tem namespace separado e e deterministica", () => {
+  assert.match(localId, /^mp-live-[0-9a-f]{32}$/);
+  assert.equal(localId, localLiveId("customer-1", "attempt-1"));
+  assert.notEqual(localId, localLiveId("customer-2", "attempt-1"));
+  assert.notEqual(localId, localTestId("customer-1", "attempt-1"));
+});
+
+test("confere vendedor, aplicacao, moeda, valor e os dois identificadores", () => {
+  assert.equal(verifyLiveOrder(remote, expected).id, id);
+  for (const patch of [
+    { id: "ORDTST123456789" }, { id: "ORD123456789OTHER" },
+    { user_id: "111" }, { integration_data: {} }, { integration_data: { application_id: "111" } },
+    { currency: "USD" }, { country_code: "ARG" }, { external_reference: "mp-test-other" },
+    { total_amount: "35.91" }, { type: "qr" }, { processing_mode: "automatic" }
+  ]) {
+    assert.throws(() => verifyLiveOrder({ ...remote, ...patch }, expected));
+  }
+});
+
+test("somente o checkout HTTPS oficial associado ao pedido e aceito", () => {
+  assert.equal(liveCheckoutUrl(remote, expected), remote.checkout_url);
+  for (const url of [
+    "http://www.mercadopago.com.br/checkout/v1/redirect?order_id=" + id,
+    "https://www.mercadopago.com.br.invalid/checkout/v1/redirect?order_id=" + id,
+    "https://www.mercadopago.com.br/checkout/v1/redirect?order_id=OUTRO",
+    remote.checkout_url + "&order_id=OUTRO"
+  ]) {
+    assert.throws(() => liveCheckoutUrl({ ...remote, checkout_url: url }, expected));
+  }
+});
+
+test("aprovacao exige o valor integral realmente acreditado", () => {
+  assert.equal(liveDecision({ ...remote, status: "processed", status_detail: "accredited", total_paid_amount: "35.90" }, expected), "APPROVE");
+  for (const paid of ["0.00", "35.89", "35.91", undefined]) {
+    assert.equal(liveDecision({ ...remote, status: "processed", status_detail: "accredited", total_paid_amount: paid }, expected), "REVIEW");
+  }
+});
+
+test("estoque nao retorna em falha, reembolso ou pagamento em analise", () => {
+  assert.equal(liveDecision(remote, expected), "PENDING");
+  assert.equal(liveDecision({ ...remote, status: "processing" }, expected), "PENDING");
+  assert.equal(liveDecision({ ...remote, status: "failed", status_detail: "insufficient_amount" }, expected), "REVIEW");
+  assert.equal(liveDecision({ ...remote, status: "refunded", status_detail: "refunded" }, expected), "REVIEW");
+  assert.equal(liveDecision({ ...remote, status: "canceled", status_detail: "canceled" }, expected), "RELEASE_CANCELED");
+  assert.equal(liveDecision({ ...remote, status: "canceled", status_detail: "canceled", total_paid_amount: "1.00" }, expected), "REVIEW");
+});
+
+test("expiracao verificavel sem pagamento libera reserva", () => {
+  assert.equal(liveDecision({ ...remote, status: "expired", status_detail: "expired" }, expected), "RELEASE_EXPIRED");
+  assert.equal(liveDecision({ ...remote, status: "expired", status_detail: "expired", total_paid_amount: "1.00" }, expected), "REVIEW");
+});
