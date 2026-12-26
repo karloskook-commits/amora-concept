@@ -2,9 +2,11 @@
 "use client";
 
 import Link from "next/link";
+import { useSession, notifySessionChanged } from "@/components/SessionProvider";
 import { useState } from "react";
 
 export default function RegisterPage() {
+  const { user } = useSession();
   const [step, setStep] = useState(1);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -110,6 +112,7 @@ export default function RegisterPage() {
         return;
       }
 
+      notifySessionChanged(data.user.id, user === null);
       window.location.href = "/conta";
     } catch {
       setError("Erro de conexão. Tente novamente.");

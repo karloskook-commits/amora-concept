@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
+import { useSession, notifySessionChanged } from "./SessionProvider";
 import { useCart } from "@/components/CartProvider";
 import styles from "./store-navigation.module.css";
 
@@ -44,16 +45,12 @@ function Navigation({ pathname }: { pathname: string }) {
 export default function Header() {
   const pathname = usePathname();
   const { count } = useCart();
-  const [user, setUser] = useState<{ name: string; role: string } | null>(null);
-
-  useEffect(() => {
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then(r => r.json()).then(d => setUser(d.user)).catch(() => {});
-  }, []);
-
+  const { user, request } = useSession();
+  const [logoutError, setLogoutError] = useState("");
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    setUser(null);
+    const r = await request("/api/auth/logout", { method: "POST" });
+    if (!r.ok) { setLogoutError("Não foi possível sair. Confira a sessão e tente novamente."); return; }
+    notifySessionChanged();
     location.href = "/";
   }
 
@@ -71,12 +68,13 @@ export default function Header() {
         <div className={`header-actions ${styles.accountActions}`}>
           <Link href="/favoritos" aria-label="Favoritos" className={pathname === "/favoritos" ? styles.active : undefined} aria-current={pathname === "/favoritos" ? "page" : undefined}>♡</Link>
           <Link href="/carrinho" aria-label={`Sacola de compras, ${count} itens`} className={pathname === "/carrinho" ? styles.active : undefined} aria-current={pathname === "/carrinho" ? "page" : undefined}>Sacola (<span aria-live="polite">{count}</span>)</Link>
+          {logoutError && <small role="alert">{logoutError}</small>}
           {user ? <>
             <Link href="/conta#pedidos" className={styles.ordersShortcut}>Meus pedidos</Link>
             <Link href={user.role === "ADMIN" ? "/admin" : "/conta"} className={accountActive ? styles.active : undefined}
               aria-current={accountActive ? "location" : undefined} aria-label={user.role === "ADMIN" ? "Painel administrativo" : "Minha conta"}>{user.name.split(" ")[0]}</Link>
             <button className="link-button" onClick={logout}>Sair</button>
-          </> : <Link href="/login" className={pathname === "/login" || pathname === "/cadastro" ? styles.active : undefined} aria-current={pathname === "/login" ? "page" : pathname === "/cadastro" ? "location" : undefined}>Entrar</Link>}
+          </> : user === undefined ? null : <Link href="/login" className={pathname === "/login" || pathname === "/cadastro" ? styles.active : undefined} aria-current={pathname === "/login" ? "page" : pathname === "/cadastro" ? "location" : undefined}>Entrar</Link>}
         </div>
       </div>
     </header>

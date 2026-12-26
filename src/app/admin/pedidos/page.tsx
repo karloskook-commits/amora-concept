@@ -1,4 +1,5 @@
 "use client";
+import { useSession } from "@/components/SessionProvider";
 
 import { useEffect, useState } from "react";
 import { money } from "@/lib/money";
@@ -22,13 +23,14 @@ function addressOf(value: string): Snapshot | null {
   } catch { return null; }
 }
 export default function AdminOrders() {
+  const { request } = useSession();
   const [orders, setOrders] = useState<Order[]>([]);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   async function load() {
     try {
-      const r = await fetch("/api/orders", { cache: "no-store" });
+      const r = await request("/api/orders", { cache: "no-store" });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Não foi possível carregar os pedidos.");
       setOrders(d.orders || []);
@@ -41,15 +43,15 @@ export default function AdminOrders() {
   useEffect(() => {
     if (loading || busy) return;
     return startVisiblePolling(async signal => {
-      const r = await fetch("/api/orders", { cache: "no-store", signal });
+      const r = await request("/api/orders", { cache: "no-store", signal });
       const d = await r.json();
       if (r.ok && Array.isArray(d.orders) && !signal.aborted) setOrders(d.orders);
     }, 15000);
-  }, [loading, busy]);
+  }, [loading, busy, request]);
   async function update(id: string, status: string) {
     setBusy(id); setMessage("");
     try {
-      const r = await fetch(`/api/admin/orders/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      const r = await request(`/api/admin/orders/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Não foi possível atualizar o pedido.");
       await load();
@@ -60,7 +62,7 @@ export default function AdminOrders() {
   async function checkLive(id: string) {
     setBusy(id); setMessage("");
     try {
-      const r = await fetch("/api/payments/live/" + id, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "check" }) });
+      const r = await request("/api/payments/live/" + id, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "check" }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Falha ao consultar o pagamento.");
       await load();

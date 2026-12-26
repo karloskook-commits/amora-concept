@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { useSession } from "@/components/SessionProvider";
 import { useCart } from "@/components/CartProvider";
 import { money } from "@/lib/money";
 import { startVisiblePolling } from "@/lib/visible-polling";
@@ -16,7 +17,6 @@ import { storeShipping } from "@/lib/shipping-config";
 type DeliveryOption = { provider: string; serviceId: string; serviceName: string; priceCents: number; minDays: number; maxDays: number; token: string };
 type QuoteResult = { key: string; subtotalCents: number; expiresAt: number; options: DeliveryOption[] };
 
-type User = { name: string; phone: string; active: boolean };
 type PaymentTest = { id: string; number: number; checkoutUrl: string; paymentStatus: string };
 
 function createPaymentAttemptId(): string {
@@ -41,7 +41,7 @@ function createPaymentAttemptId(): string {
 
 export default function CartPage() {
   const { items, change, remove, clear, ready } = useCart();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, request } = useSession();
   const [accountLoading, setAccountLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -100,7 +100,7 @@ export default function CartPage() {
     setQuoteLoading(true);
     setNotice(null);
     try {
-      const response = await fetch("/api/shipping/quote", {
+      const response = await request("/api/shipping/quote", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode, addressId: mode === "delivery" ? addressId : null,
@@ -124,18 +124,13 @@ export default function CartPage() {
     setLoadError("");
     async function load() {
       try {
-        const response = await fetch("/api/auth/me", options);
-        if (!response.ok) throw new Error("Não foi possível verificar sua sessão.");
-        const data = await response.json();
-        if (controller.signal.aborted) return;
-        const current = data.user?.active ? data.user as User : null;
-        setUser(current);
+        const current = user?.active ? user : null;
         if (!current) {
           setAddresses([]);
           setAddressId("");
           return;
         }
-        const liveResponse = await fetch("/api/payments/live", options).catch(() => null);
+        const liveResponse = await request("/api/payments/live", options).catch(() => null);
         if (liveResponse?.ok) {
           const config = await liveResponse.json();
           if (!controller.signal.aborted) {
@@ -146,12 +141,12 @@ export default function CartPage() {
         } else {
           if (!controller.signal.aborted) { setLiveEnabled(false); setPixEnabled(false); setLegacyBlocked(true); }
         }
-        const configResponse = await fetch("/api/payments/test", options).catch(() => null);
+        const configResponse = await request("/api/payments/test", options).catch(() => null);
         if (configResponse?.ok) {
           const config = await configResponse.json();
           if (!controller.signal.aborted) setPaymentEnabled(config.enabled === true);
         }
-        const addressResponse = await fetch("/api/addresses", options);
+        const addressResponse = await request("/api/addresses", options);
         const result = await addressResponse.json();
         if (!addressResponse.ok) throw new Error(result.error || "Não foi possível carregar seus endereços.");
         if (controller.signal.aborted) return;
@@ -166,7 +161,7 @@ export default function CartPage() {
     }
     void load();
     return () => controller.abort();
-  }, [retry]);
+  }, [retry, request, user]);
 
   useEffect(() => {
     if (notice) noticeRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -189,7 +184,7 @@ export default function CartPage() {
       const currentAttempt = previousAttempt && previousAttempt.token === selectedOption.token ? previousAttempt :
         { token: selectedOption.token, id: createPaymentAttemptId() };
       attempt.current = currentAttempt;
-      const response = await fetch("/api/payments/test", {
+      const response = await request("/api/payments/test", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode, addressId: mode === "delivery" ? addressId : null, quoteToken: selectedOption.token,
@@ -208,7 +203,7 @@ export default function CartPage() {
     if (!payment || locked) return;
     setPaymentChecking(true); setNotice(null);
     try {
-      const r = await fetch(`/api/payments/test/${payment.id}`, { method: "POST" });
+      const r = await request(`/api/payments/test/${payment.id}`, { method: "POST" });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Não foi possível verificar.");
       setPayment(old => old ? { ...old, paymentStatus: data.paymentStatus } : null);
@@ -226,7 +221,7 @@ export default function CartPage() {
       const current = previous?.token === selectedOption.token ? previous :
         { token: selectedOption.token, id: createPaymentAttemptId() };
       attempt.current = current;
-      const r = await fetch("/api/payments/live", {
+      const r = await request("/api/payments/live", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode, addressId: mode === "delivery" ? addressId : null,
           quoteToken: selectedOption.token, attemptId: current.id, channel,
@@ -250,7 +245,7 @@ export default function CartPage() {
   useEffect(() => {
     if (!pendingPixId || paymentChecking) return;
     return startVisiblePolling(async signal => {
-      const r = await fetch("/api/orders?mine=1", { cache: "no-store", signal });
+      const r = await request("/api/orders?mine=1", { cache: "no-store", signal });
       const d = await r.json();
       const o = r.ok && Array.isArray(d.orders) ? d.orders.find((v: { id: string }) => v.id === pendingPixId) : null;
       if (o && (o.paymentStatus !== "PENDENTE" || o.paymentReview) && !signal.aborted) {
@@ -258,12 +253,12 @@ export default function CartPage() {
         setNotice(null);
       }
     });
-  }, [pendingPixId, paymentChecking]);
+  }, [pendingPixId, paymentChecking, request]);
   async function checkLivePix() {
     if (!liveRegistered || paymentChecking) return;
     setPaymentChecking(true);
     try {
-      const r = await fetch("/api/payments/live/" + liveRegistered.id, {
+      const r = await request("/api/payments/live/" + liveRegistered.id, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "resume" }),
       });
@@ -284,7 +279,7 @@ export default function CartPage() {
     setBusy(true);
     setNotice(null);
     try {
-      const response = await fetch("/api/orders", {
+      const response = await request("/api/orders", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode, addressId: mode === "delivery" ? addressId : null, quoteToken: selectedOption.token,
@@ -409,6 +404,7 @@ export default function CartPage() {
                   </> : <p className={styles.hint}>Você ainda não tem um endereço cadastrado.</p>}
                   <AddressBook addresses={addresses} user={user} selectedId={addressId} compact disabled={busy || quoteLoading || paymentChecking} onChange={addressChanged} onBusy={setAddressBusy}/>
                 </> : null : <p className={styles.hint}>Entre na sua conta ou cadastre-se para continuar.</p>}
+              {user && !accountLoading && !loadError && <p className={styles.hint}>Comprando como <strong>{user.name}</strong> · {user.email}</p>}
               {user && !accountLoading && !loadError && <>
                 <button type="button" className="button button-outline full-button" disabled={locked || (mode === "delivery" && !selectedAddress)} onClick={calculateShipping}>
                   {quoteLoading ? "Calculando..." : validQuote ? "Recalcular frete" : mode === "pickup" ? "Confirmar retirada" : "Calcular frete"}

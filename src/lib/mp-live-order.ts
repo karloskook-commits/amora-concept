@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { orderChannel, type LiveConfig } from "./mp-live-config";
-import { liveDecision, liveCheckoutUrl, verifyLiveOrder, isInitialCheckout, isWaitingPixTransfer, isConfirmedUnpaidPixCancellation, verifiedPixPayment, pixDetails, type PixDetails } from "./mp-live-core";
+import { liveDecision, liveCheckoutUrl, verifyLiveOrder, isInitialCheckout, isWaitingPixTransfer, isConfirmedUnpaidPixCancellation, isConfirmedUnpaidEmptyProCancellation, verifiedPixPayment, pixDetails, type PixDetails } from "./mp-live-core";
 import { createReservedOrder, confirmVerifiedOrderPayment, releaseVerifiedUnpaidOrder, type ReservedOrderDraft } from "./order-inventory";
 import { isPaidOrderStatus } from "./inventory-rules";
 import { liveProvider, type LiveChargeDraft } from "./mp-live-provider";
@@ -120,7 +120,8 @@ export async function applyLiveRemote(db: PrismaClient, raw: unknown, config: Li
     // REVIEW. Only a linked, still-unpaid reservation and the exact verified
     // provider cancellation may be reclassified; no approved order can use it.
     const recoverCanceled = conflicting && meta.lastDecision === "REVIEW" && meta.review === true &&
-      decision === "RELEASE_CANCELED" && isConfirmedUnpaidPixCancellation(remote, order.totalCents) &&
+      decision === "RELEASE_CANCELED" && (isConfirmedUnpaidPixCancellation(remote, order.totalCents) ||
+        (config.channel !== "pix" && isConfirmedUnpaidEmptyProCancellation(remote))) &&
       order.mpPreferenceId === remote.id && order.status === "AGUARDANDO_PAGAMENTO" &&
       order.paymentStatus === "PENDENTE" && order.stockReserved;
     if (conflicting && !recoverPending && !recoverCanceled) throw new Error("Respostas de pagamento divergentes. Consulte novamente.");

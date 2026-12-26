@@ -247,6 +247,28 @@ async function main() {
   assert.equal((await applyLiveRemote(p,canceled,config,oldRid))?.paymentStatus,"CANCELADO");
   assert.equal(await stock(),2);
   console.log("5. Pix antigo cancelado: recupera REVIEW da mesma versao e restitui exatamente uma unidade.");
+  // Reproduce 1009 and 1010 without using their real identities or database.
+  for (const [index, transactions] of [undefined, { payments: [] }].entries()) {
+    const d6=draft(users[1], "unstarted-pro-"+index, 1);
+    const before=await stock();
+    const reserved=await reserve(d6,users[1]);
+    await resumeLiveOrder(p,reserved.order,config,provider,true);
+    const row=await p.order.findUniqueOrThrow({where:{id:d6.id}});
+    const remoteId=row.mpPreferenceId!;
+    const terminal=update(remoteId,{status:"canceled",status_detail:"canceled",total_paid_amount:undefined,transactions});
+    const previous=JSON.parse(row.addressSnapshot);
+    previous._mp.lastUpdated=Date.parse(String(terminal.last_updated_date));
+    previous._mp.lastDecision="REVIEW"; previous._mp.review=true;
+    await p.order.update({where:{id:d6.id},data:{addressSnapshot:JSON.stringify(previous)}});
+    assert.equal(await stock(),before-1);
+    const result=await applyLiveRemote(p,terminal,config,remoteId);
+    assert.equal(result?.status,"CANCELADO"); assert.equal(result?.paymentStatus,"CANCELADO");
+    assert.equal(result?.review,false); assert.equal(await stock(),before);
+    await applyLiveRemote(p,terminal,config,remoteId);
+    assert.equal(await stock(),before);
+    assert.equal((await p.order.findUniqueOrThrow({where:{id:d4.id}})).paymentStatus,"APROVADO");
+  }
+  console.log("6. Checkout Pro cancelado sem transacao: recupera os dois formatos antigos e restitui cada reserva uma unica vez.");
   console.log("OK: checkout real validado com provedor FICTICIO. Nenhuma cobranca real ou dado da loja foi utilizado.");
 }
 main().catch(error=>{console.error(error); process.exitCode=1;}).finally(async()=>{

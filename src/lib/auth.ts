@@ -1,6 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
+import { EXPECTED_ACCOUNT_HEADER, expectedAccountMatches } from "./session-identity";
 
 const COOKIE_NAME = "amora_session";
 function secret() {
@@ -29,6 +30,9 @@ export async function currentUser() {
   try {
     const { payload } = await jwtVerify(token, secret());
     if (!payload.sub) return null;
+    // A stale-page marker never grants access; it only rejects a different cookie.
+    const expected = (await headers()).get(EXPECTED_ACCOUNT_HEADER);
+    if (!expectedAccountMatches(expected, payload.sub, false)) return null;
     return await prisma.user.findUnique({ where: { id: payload.sub }, select: { id: true, name: true, email: true, role: true, phone: true, active: true } });
   } catch { return null; }
 }

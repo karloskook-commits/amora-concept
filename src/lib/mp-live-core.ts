@@ -129,6 +129,23 @@ export function isConfirmedUnpaidPixCancellation(remote: Record<string, unknown>
   return pm.id === "pix" && (pm.type === undefined || pm.type === "bank_transfer");
 }
 
+// Checkout Pro can be canceled before a payment transaction exists. The
+// authenticated GET must explicitly report canceled/canceled (not refunded,
+// failed, or an unknown reason). An omitted payments field is consistent with
+// an unstarted checkout; it is never sufficient without this terminal state.
+// Every financial field/collection that is present must be noncontradictory.
+export function isConfirmedUnpaidEmptyProCancellation(remote: Record<string, unknown>): boolean {
+  if (remote.processing_mode !== "manual" || remote.status !== "canceled" || remote.status_detail !== "canceled") return false;
+  const zeroOrAbsent = (value: unknown) => value === undefined || remoteMoneyCents(value) === 0;
+  const noEvents = (value: unknown) => value === undefined || (Array.isArray(value) && value.length === 0);
+  if (!["total_paid_amount", "total_confirmed_amount", "total_refunded_amount", "total_captured_amount"].every(k => zeroOrAbsent(remote[k])) ||
+      !noEvents(remote.refunds) || !noEvents(remote.chargebacks)) return false;
+  if (remote.transactions === undefined) return true;
+  if (!remote.transactions || typeof remote.transactions !== "object" || Array.isArray(remote.transactions)) return false;
+  const tx = remote.transactions as Record<string, unknown>;
+  return noEvents(tx.payments) && noEvents(tx.refunds) && noEvents(tx.chargebacks);
+}
+
 export type LiveDecision = "PENDING" | "APPROVE" | "RELEASE_CANCELED" | "RELEASE_EXPIRED" | "REVIEW";
 export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDecision {
   const remote = verifyLiveOrder(raw, expected);
@@ -156,16 +173,10 @@ export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDec
   if (remote.status === "processed" && remote.status_detail === "accredited") {
     return paid === expected.totalCents ? "APPROVE" : "REVIEW";
   }
-  if (isConfirmedUnpaidPixCancellation(remote, expected.totalCents)) return "RELEASE_CANCELED";
-  // Checkout Pro Orders reports terminal unpaid expiration as canceled/canceled.
-  // Do not release on a timeout, a failed payment attempt, or an ambiguous balance.
-  if (remote.status === "canceled" && remote.status_detail === "canceled") {
-    if (paid !== 0) return "REVIEW";
-    const payments = (remote.transactions as { payments?: unknown } | undefined)?.payments;
-    if (Array.isArray(payments) && payments.some(p => p?.payment_method?.id === "pix"))
-      return "REVIEW"; // Pix must satisfy the explicit transaction cancellation above.
-    return "RELEASE_CANCELED";
-  }
+  if (isConfirmedUnpaidPixCancellation(remote, expected.totalCents) || isConfirmedUnpaidEmptyProCancellation(remote)) return "RELEASE_CANCELED";
+  // Nonempty Pro transactions are deliberately not inferred unpaid from
+  // a zero total alone. A contradiction stays in reconciliation.
+  if (remote.status === "canceled" && remote.status_detail === "canceled") return "REVIEW";
   if (remote.status === "expired" && remote.status_detail === "expired") {
     return paid === 0 ? "RELEASE_EXPIRED" : "REVIEW";
   }

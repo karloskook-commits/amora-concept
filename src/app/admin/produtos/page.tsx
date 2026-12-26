@@ -1,4 +1,5 @@
 "use client";
+import { useSession } from "@/components/SessionProvider";
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { money } from "@/lib/money";
@@ -20,6 +21,7 @@ const centsInput = (value: number) => (value / 100).toFixed(2).replace(".", ",")
 const categories = ["Scrubs", "Moda fitness", "Acessórios"];
 
 export default function AdminProducts() {
+  const { request } = useSession();
   const [products, setProducts] = useState<Product[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [newBrand, setNewBrand] = useState("");
@@ -44,7 +46,7 @@ export default function AdminProducts() {
   async function load() {
     setLoading(true);
     try {
-      const [r, b] = await Promise.all([fetch("/api/products", { cache: "no-store" }), fetch("/api/brands", { cache: "no-store" })]);
+      const [r, b] = await Promise.all([request("/api/products", { cache: "no-store" }), request("/api/brands", { cache: "no-store" })]);
       const [d, bd] = await Promise.all([r.json(), b.json()]);
       if (!r.ok || !b.ok) throw new Error(d.error || bd.error || "Não foi possível carregar os produtos e marcas.");
       setProducts(d.products || []);
@@ -108,7 +110,7 @@ export default function AdminProducts() {
         }
         const fd = new FormData();
         fd.append("file", file);
-        const r = await fetch("/api/upload", { method: "POST", body: fd });
+        const r = await request("/api/upload", { method: "POST", body: fd });
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || "Não foi possível enviar a imagem.");
         setImages(old => [...old, d.url]);
@@ -128,7 +130,7 @@ export default function AdminProducts() {
     setAddingBrand(true);
     setNotice(null);
     try {
-      const r = await fetch("/api/brands", { method: "POST", headers: { "Content-Type": "application/json" },
+      const r = await request("/api/brands", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: newBrand }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Não foi possível cadastrar a marca.");
@@ -149,7 +151,7 @@ export default function AdminProducts() {
     try {
       const payload = { ...form, expectedStock, weightGrams: Number(form.weightGrams), heightCm: Number(form.heightCm),
         widthCm: Number(form.widthCm), lengthCm: Number(form.lengthCm), images, variants: variants.map(v => ({ ...v, stock: Number(v.stock) })) };
-      const r = await fetch(editingId ? `/api/products/${editingId}` : "/api/products", {
+      const r = await request(editingId ? `/api/products/${editingId}` : "/api/products", {
         method: wasEditing ? "PATCH" : "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -160,7 +162,7 @@ export default function AdminProducts() {
       setNotice({ text: (wasEditing ? "Alterações salvas. " : "Produto cadastrado. ") + "SKU: " + d.product.sku });
       // Refresh the next sequence after each successful registration.
       try {
-        const b = await fetch("/api/brands", { cache: "no-store" });
+        const b = await request("/api/brands", { cache: "no-store" });
         if (b.ok) setBrands((await b.json()).brands || []);
       } catch { /* The server always assigns the authoritative code. */ }
     } catch (error) {
@@ -179,7 +181,7 @@ export default function AdminProducts() {
     setBusy(true);
     setDeleteError("");
     try {
-      const r = await fetch(`/api/products/${id}`, { method: "DELETE" });
+      const r = await request(`/api/products/${id}`, { method: "DELETE" });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Não foi possível apagar o produto.");
       setProducts(old => old.filter(p => p.id !== id));

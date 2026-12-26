@@ -1,3 +1,4 @@
+import { ACCOUNT_CHANGED_MESSAGE, EXPECTED_ACCOUNT_HEADER, expectedAccountMatches } from "@/lib/session-identity";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -14,6 +15,8 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const user = await currentUser();
   if (!user?.active) return NextResponse.json({ error: "Entre na sua conta." }, { status: 401 });
+  if (!expectedAccountMatches(request.headers.get(EXPECTED_ACCOUNT_HEADER), user.id))
+    return NextResponse.json({ error: ACCOUNT_CHANGED_MESSAGE }, { status: 409 });
   if (!paymentTestEnabled()) return NextResponse.json({ error: "Pagamento de teste ainda não configurado." }, { status: 503 });
   const parsed = orderInput.and(z.object({ attemptId: z.uuid() })).safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Confira a cotação e os produtos." }, { status: 400 });

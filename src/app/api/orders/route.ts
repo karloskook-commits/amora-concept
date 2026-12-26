@@ -1,3 +1,4 @@
+import { ACCOUNT_CHANGED_MESSAGE, EXPECTED_ACCOUNT_HEADER, expectedAccountMatches } from "@/lib/session-identity";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { currentUser, requireAdmin } from "@/lib/auth";
@@ -22,6 +23,8 @@ export async function POST(request: NextRequest) {
   if (legacyCheckoutBlocked()) return NextResponse.json({ error: "Pedidos reais devem ser iniciados pelo checkout seguro de pagamento." }, { status: 503 });
   const user = await currentUser();
   if (!user?.active) return NextResponse.json({ error: "É necessário entrar ou criar uma conta para comprar." }, { status: 401 });
+  if (!expectedAccountMatches(request.headers.get(EXPECTED_ACCOUNT_HEADER), user.id))
+    return NextResponse.json({ error: ACCOUNT_CHANGED_MESSAGE }, { status: 409 });
   const parsed = orderInput.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Confira a sacola, o endereço e a opção de frete." }, { status: 400 });
   try {

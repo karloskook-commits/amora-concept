@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useSession } from "@/components/SessionProvider";
 import { useEffect, useState } from "react";
 import { money } from "@/lib/money";
 import { startVisiblePolling } from "@/lib/visible-polling";
@@ -9,10 +10,9 @@ import PixPaymentPanel from "@/components/PixPaymentPanel";
 import type { PixDetails } from "@/lib/mp-live-core";
 import AddressBook, { type Address } from "@/components/AddressBook";
 
-type User = { name: string; email: string; phone: string; active: boolean };
 type Order = { id: string; number: number; status: string; paymentStatus: string; paymentMethod?: string; paymentChannel?: "pro" | "pix"; paymentReview?: boolean; totalCents: number; shippingCents: number; shippingName: string; mpPreferenceId?: string; createdAt: string; items: { productName: string; size: string; color: string; quantity: number }[] };
 export default function AccountPage() {
-  const [user,setUser] = useState<User | null>(null);
+  const { user, request } = useSession();
   const [orders,setOrders] = useState<Order[]>([]);
   const [addresses,setAddresses] = useState<Address[]>([]);
   const [message,setMessage] = useState("");
@@ -29,11 +29,8 @@ export default function AccountPage() {
     setLoading(true); setMessage(""); setLiveMessageId(""); setPixPanels({});
     async function load() {
       try {
-        const r = await fetch("/api/auth/me", options), data = await r.json();
-        if (!r.ok) throw new Error("Não foi possível verificar sua conta.");
-        if (!data.user?.active) { setUser(null); return; }
-        setUser(data.user);
-        const [ar,or] = await Promise.all([fetch("/api/addresses", options),fetch("/api/orders?mine=1", options)]);
+        if (!user?.active) return;
+        const [ar,or] = await Promise.all([request("/api/addresses", options),request("/api/orders?mine=1", options)]);
         const [a,o] = await Promise.all([ar.json(),or.json()]);
         if (!ar.ok || !or.ok) throw new Error(a.error || o.error || "Não foi possível carregar sua conta.");
         if (!controller.signal.aborted) { setAddresses(a.addresses || []); setOrders(o.orders || []); }
@@ -42,7 +39,7 @@ export default function AccountPage() {
     }
     void load();
     return () => controller.abort();
-  },[retry]);
+  },[retry, request, user]);
   // The account is loaded asynchronously, so the hash target may not exist
   // when the browser first opens /conta#pedidos.
   useEffect(() => {
@@ -62,7 +59,7 @@ export default function AccountPage() {
   useEffect(() => {
     if (loading || !user || !pendingLive || checking) return;
     return startVisiblePolling(async signal => {
-      const r = await fetch("/api/orders?mine=1", { cache: "no-store", signal });
+      const r = await request("/api/orders?mine=1", { cache: "no-store", signal });
       const d = await r.json();
       if (r.ok && Array.isArray(d.orders) && !signal.aborted) {
         const list = d.orders as Order[];
@@ -74,11 +71,11 @@ export default function AccountPage() {
         setLiveLinks(old => Object.fromEntries(Object.entries(old).filter(([id]) => openIds.has(id))));
       }
     });
-  }, [loading, user, pendingLive, checking]);
+  }, [loading, user, pendingLive, checking, request]);
   async function check(id: string) {
     setChecking(id);setMessage("");setLiveMessageId("");
     try {
-      const r = await fetch(`/api/payments/test/${id}`,{method:"POST"});
+      const r = await request(`/api/payments/test/${id}`,{method:"POST"});
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Falha ao consultar o teste.");
       setOrders(old => old.map(o => o.id === id ? {...o,paymentStatus:d.paymentStatus,paymentMethod:d.paymentMethod} : o));
@@ -90,7 +87,7 @@ export default function AccountPage() {
     if (checking) return;
     setChecking(id); setMessage(""); setLiveMessageId(""); setCancelId("");
     try {
-      const r = await fetch("/api/payments/live/" + id, {
+      const r = await request("/api/payments/live/" + id, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action })
       });
       const d = await r.json();

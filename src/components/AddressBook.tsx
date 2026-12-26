@@ -1,4 +1,5 @@
 "use client";
+import { useSession } from "./SessionProvider";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { addressInput, formatAddressZip, states } from "@/lib/address-input";
 import styles from "./AddressBook.module.css";
@@ -20,6 +21,7 @@ const empty = (user: Props["user"], first: boolean): Draft => ({
   street: "", number: "", neighborhood: "", complement: "", city: "", state: "", isPrimary: first,
 });
 export default function AddressBook({ addresses, user, selectedId, compact, disabled, onChange, onBusy }: Props) {
+  const { request } = useSession();
   const [editor, setEditor] = useState<"new" | Address | null>(null);
   const [toDelete, setToDelete] = useState<Address | null>(null);
   const [draft, setDraft] = useState<Draft>(() => empty(user, !addresses.length));
@@ -70,7 +72,7 @@ export default function AddressBook({ addresses, user, selectedId, compact, disa
     if (lock.current || disabled) return;
     lock.current = true; setSaving(true); onBusy?.(true); setError(""); setMessage("");
     try {
-      const r = await fetch(url, { method, ...(body === undefined ? {} : {
+      const r = await request(url, { method, ...(body === undefined ? {} : {
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       }) });
       const data = await r.json();

@@ -78,7 +78,7 @@ test("order criada sem os campos opcionais e pendente e pode abrir checkout", ()
     { status_detail: "accredited" },
     { transactions: { payments: [{ status: "processed" }] } },
     { status: "processed", status_detail: "accredited" },
-    { status: "canceled", status_detail: "canceled" },
+    { status: "canceled", status_detail: "unknown" },
     { status: "expired", status_detail: "expired" },
   ]) assert.equal(liveDecision({ ...created, ...patch }, expected), "REVIEW");
 });
@@ -134,8 +134,8 @@ test("cancelamento terminal do Pix Pro sem total pago documentado encerra a rese
 
 test("cancelamento Pix sem valor pago exige uma única transação terminal correspondente", () => {
   for (const patch of [
-    { transactions: undefined },
-    { transactions: { payments: [] } },
+    { transactions: null },
+    { transactions: { payments: null } },
     { transactions: { payments: [canceledPixPayment, canceledPixPayment] } },
     { status: "refunded" }, { status_detail: "waiting_transfer" },
     { total_paid_amount: "20.00" }, { total_paid_amount: null },
@@ -151,4 +151,26 @@ test("cancelamento Pix sem valor pago exige uma única transação terminal corr
   ]) assert.equal(liveDecision({ ...canceledPixRemote, transactions: { payments: [{...canceledPixPayment, ...patch}] } }, expected), "REVIEW");
   assert.equal(liveDecision({ ...canceledPixRemote, total_paid_amount: "0.00",
     transactions: { payments: [{...canceledPixPayment, paid_amount: "1.00"}] } }, expected), "REVIEW");
+});
+
+
+test("Pro cancelado antes de iniciar transacoes: retorna estoque mesmo sem valor pago", () => {
+  const canceled = { ...remote, status: "canceled", status_detail: "canceled", total_paid_amount: undefined };
+  for (const transactions of [undefined, {}, { payments: [] }]) {
+    assert.equal(liveDecision({ ...canceled, transactions }, expected), "RELEASE_CANCELED");
+  }
+  for (const patch of [
+    { status_detail: undefined }, { status_detail: "canceled_transaction" },
+    { status: "created" }, { status: "refunded" },
+    { transactions: null }, { transactions: [] }, { transactions: { payments: null } },
+    { transactions: { payments: [{ status: "processed", paid_amount: "35.90" }] } },
+    { transactions: { refunds: [{}] } }, { refunds: [{}] }, { chargebacks: [{}] },
+    { total_paid_amount: "0.01" }, { total_paid_amount: null },
+    { total_confirmed_amount: "0.01" }, { total_refunded_amount: "0.01" }, { total_captured_amount: "0.01" },
+  ]) {
+    if (patch.status === "created") { assert.equal(liveDecision({ ...canceled, ...patch }, expected), "REVIEW"); continue; }
+    assert.equal(liveDecision({ ...canceled, ...patch }, expected), "REVIEW");
+  }
+  assert.equal(liveDecision({ ...canceled, total_paid_amount: "0.00", transactions: { payments: [{ status: "processed" }] } }, expected), "REVIEW");
+  assert.throws(() => liveDecision({ ...canceled, total_amount: "0.01" }, expected));
 });

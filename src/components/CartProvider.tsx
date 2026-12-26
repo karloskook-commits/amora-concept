@@ -1,5 +1,7 @@
 "use client";
 
+import { useSession } from "./SessionProvider";
+import { cartStorageKey, GUEST_CART_KEY, GUEST_CART_TRANSFER_KEY } from "@/lib/session-identity";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 export type CartLine = {
@@ -19,7 +21,7 @@ type CartContextType = {
 };
 
 const CartContext = createContext<CartContextType | null>(null);
-const STORAGE_KEY = "amora-cart";
+
 
 function isCartLine(value: unknown): value is CartLine {
   if (!value || typeof value !== "object") return false;
@@ -34,14 +36,34 @@ function isCartLine(value: unknown): value is CartLine {
 }
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useSession();
+  // Key the state by verified identity so state never survives an account switch.
+  return <ScopedCartProvider key={user === undefined ? "loading" : cartStorageKey(user?.id)} userId={user?.id} verified={user !== undefined}>{children}</ScopedCartProvider>;
+}
+function ScopedCartProvider({ children, userId, verified }: { children: React.ReactNode; userId?: string; verified: boolean }) {
+  const storageKey = cartStorageKey(userId);
   const [items, setItems] = useState<CartLine[]>([]);
   const [ready, setReady] = useState(false);
   const current = useRef<CartLine[]>([]);
   const loaded = useRef(false);
 
   useEffect(() => {
+    if (!verified) return;
     try {
-      const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      // Transfer the guest bag on an explicit sign-in in this tab only. If a
+      // saved account bag already has items, leave the guest bag untouched.
+      const existing = localStorage.getItem(storageKey);
+      if (userId && sessionStorage.getItem(GUEST_CART_TRANSFER_KEY) === userId) {
+        sessionStorage.removeItem(GUEST_CART_TRANSFER_KEY);
+        if (!existing || existing === "[]") {
+          const guest = localStorage.getItem(GUEST_CART_KEY);
+          if (guest) {
+            localStorage.setItem(storageKey, guest);
+            localStorage.removeItem(GUEST_CART_KEY);
+          }
+        }
+      }
+      const saved: unknown = JSON.parse(localStorage.getItem(storageKey) || "[]");
       current.current = Array.isArray(saved) ? saved.filter(isCartLine) : [];
       setItems(current.current);
     } catch {
@@ -50,14 +72,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
     loaded.current = true;
     setReady(true);
-  }, []);
+  }, [storageKey, userId, verified]);
 
   const value = useMemo<CartContextType>(() => {
     function save(next: CartLine[]) {
       if (!loaded.current) return;
       current.current = next;
       setItems(next);
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* Keep the bag in memory if storage is unavailable. */ }
+      try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Keep the bag in memory if storage is unavailable. */ }
     }
 
     return {
@@ -81,7 +103,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       clear() { save([]); },
       count: items.reduce((sum, x) => sum + x.quantity, 0),
     };
-  }, [items, ready]);
+  }, [items, ready, storageKey]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }
