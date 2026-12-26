@@ -43,3 +43,11 @@
   .breadcrumb { margin-bottom: 20px; font-size: 13px; }
   .buyRow :global(.button) { min-width: 140px; }
 }
+
+/* Keep the authenticated shortcuts visible without squeezing mobile navigation. */
+.accountActions { flex-wrap: wrap; justify-content: flex-end; row-gap: 10px; }
+.ordersShortcut { white-space: nowrap; font-weight: 600; color: var(--plum); }
+.ordersShortcut:focus-visible { outline: 2px solid var(--rose); outline-offset: 4px; }
+@media (max-width: 760px) {
+  .accountActions { justify-content: space-between; }
+}

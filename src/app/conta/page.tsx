@@ -38,6 +38,41 @@ export default function AccountPage() {
     void load();
     return () => controller.abort();
   },[retry]);
+  // The account is loaded asynchronously, so the hash target may not exist
+  // when the browser first opens /conta#pedidos.
+  useEffect(() => {
+    if (loading || !user) return;
+    const scrollToSection = () => {
+      if (window.location.hash === "#pedidos" || window.location.hash === "#enderecos")
+        document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "start" });
+    };
+    const frame = window.requestAnimationFrame(scrollToSection);
+    window.addEventListener("hashchange", scrollToSection);
+    return () => { window.cancelAnimationFrame(frame); window.removeEventListener("hashchange", scrollToSection); };
+  }, [loading, user]);
+  // Refresh our own read-only order list while a real payment is pending.
+  // The signed webhook changes the payment state, never this browser timer.
+  const pendingLive = orders.some(o => o.id.startsWith("mp-live-") &&
+    o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE");
+  useEffect(() => {
+    if (loading || !user || !pendingLive || checking) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const end = Date.now() + 120_000;
+    async function refresh() {
+      if (controller.signal.aborted || Date.now() >= end) return;
+      try {
+        if (document.visibilityState === "visible") {
+          const r = await fetch("/api/orders?mine=1", { cache: "no-store", signal: controller.signal });
+          const d = await r.json();
+          if (r.ok && Array.isArray(d.orders) && !controller.signal.aborted) setOrders(d.orders);
+        }
+      } catch { /* Manual check remains available if the connection fails. */ }
+      if (!controller.signal.aborted) timer = window.setTimeout(refresh, 5000);
+    }
+    timer = window.setTimeout(refresh, 5000);
+    return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+  }, [loading, user, pendingLive, checking]);
   async function check(id: string) {
     setChecking(id);setMessage("");
     try {
@@ -68,7 +103,9 @@ export default function AccountPage() {
         d.paymentStatus === "APROVADO" ? "Pagamento confirmado!" :
         d.status === "CANCELADO" ? "Pedido encerrado pelo Mercado Pago." :
         d.checkoutUrl ? "Checkout disponível no pedido. Clique em Pagar com Mercado Pago." :
-        "Pagamento ainda não confirmado. Consulte novamente mais tarde.");
+        "Aguardando confirmação automática do Mercado Pago.");
+      if (action === "resume" && typeof d.checkoutUrl === "string" && d.checkoutUrl)
+        window.location.assign(d.checkoutUrl);
     } catch(e) { setMessage(e instanceof Error ? e.message : "Falha ao consultar pagamento."); }
     finally { setChecking(""); }
   }
@@ -78,11 +115,15 @@ export default function AccountPage() {
     <nav aria-label="Localização atual" style={{ marginBottom: 20 }}><Link href="/">Início</Link> › <span aria-current="page">Minha conta</span></nav>
     <span className="eyebrow">ÁREA DO CLIENTE</span><h1 className="page-title">Olá, {user.name}</h1>
     {message && <p className="notice-card" role="status">{message} <button type="button" className="button button-outline button-small" onClick={() => setRetry(n=>n+1)}>Atualizar conta</button></p>}
+    <nav aria-label="Seções da minha conta" style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20 }}>
+      <Link className="button button-outline" href="#pedidos">Meus pedidos</Link>
+      <Link className="button button-outline" href="#enderecos">Meus endereços</Link>
+    </nav>
     <div className="account-grid">
       <div className="panel-card"><h2>Meus dados</h2><p>{user.name}</p><p>{user.email}</p><p>{user.phone}</p><Link className="button button-outline" href="/favoritos">Ver meus favoritos</Link></div>
-      <div className="panel-card" id="enderecos"><h2>Meus endereços</h2><AddressBook addresses={addresses} user={user} onChange={list => setAddresses(list)}/><p style={{marginTop:14}}><Link className="button button-outline" href="/carrinho">Voltar à sacola</Link></p></div>
+      <div className="panel-card" id="enderecos" style={{ scrollMarginTop: 180 }}><h2>Meus endereços</h2><AddressBook addresses={addresses} user={user} onChange={list => setAddresses(list)}/><p style={{marginTop:14}}><Link className="button button-outline" href="/carrinho">Voltar à sacola</Link></p></div>
     </div>
-    <div className="panel-card orders-panel"><h2>Meus pedidos</h2>
+    <div className="panel-card orders-panel" id="pedidos" style={{ scrollMarginTop: 180 }}><h2>Meus pedidos</h2>
       {orders.length ? orders.map(o => <div className="order-row" key={o.id}><div>
         <strong>{o.status === "TESTE" ? "Teste" : "Pedido"} #{o.number}</strong><small>{new Date(o.createdAt).toLocaleDateString("pt-BR")} · {o.status === "TESTE" ? paymentTestLabel(o.paymentStatus) : labelOf(o.status)}</small>
         <small>{o.items.map(i=>`${i.productName} (${i.size}/${i.color}) × ${i.quantity}`).join(", ")}</small>
@@ -92,7 +133,7 @@ export default function AccountPage() {
           <small>Pagamento: {labelOf(o.paymentStatus)}{o.paymentMethod ? " · " + labelOf(o.paymentMethod) : ""}</small>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
             {o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && <>
-              <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "resume")}>Retomar pagamento</button>
+              <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "resume")}>Pagar / retomar pagamento</button>
               {liveLinks[o.id] && <a className="button button-small" href={liveLinks[o.id]}>Pagar com Mercado Pago</a>}
               {cancelId !== o.id ? <button type="button" className="button button-outline button-small" disabled={!!checking || !o.mpPreferenceId} onClick={() => setCancelId(o.id)}>Solicitar cancelamento</button> : <>
                 <span>Cancelar esta compra?</span>

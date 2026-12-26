@@ -111,8 +111,25 @@ async function main() {
   const linked=await p.order.findUniqueOrThrow({where:{id:d1.id},include:{items:true}});
   const rid=linked.mpPreferenceId!;
   assert.equal(counter,1);
-  await resumeLiveOrder(p,linked,config,provider,true);
+  // Reproduce the live response seen on an initial order, including the
+  // REVIEW marker persisted by the old parser at the very same provider version.
+  const withoutOptional = { ...remotes.get(rid)! };
+  delete withoutOptional.status_detail;
+  delete withoutOptional.total_paid_amount;
+  remotes.set(rid, withoutOptional);
+  const snapshot = JSON.parse(linked.addressSnapshot);
+  snapshot._mp.lastDecision = "REVIEW";
+  snapshot._mp.review = true;
+  const previousReview = await p.order.update({
+    where: { id: d1.id }, data: { addressSnapshot: JSON.stringify(snapshot) }, include: { items: true }
+  });
+  const recovered = await resumeLiveOrder(p, previousReview, config, provider, true);
+  assert.ok("checkoutUrl" in recovered && recovered.checkoutUrl);
+  assert.equal(recovered.review, false);
+  assert.equal(recovered.paymentStatus, "PENDENTE");
+  assert.equal(await stock(),3);
   assert.equal(counter,1);
+  console.log("Order real inicial sem campos opcionais: retomada da mesma cobranca, sem baixa adicional.");
   const old=remotes.get(rid)!;
   await assert.rejects(()=>applyLiveRemote(p,{...old,total_amount:"1.00"},config,rid));
   await assert.rejects(()=>applyLiveRemote(p,{...old,user_id:"999"},config,rid));

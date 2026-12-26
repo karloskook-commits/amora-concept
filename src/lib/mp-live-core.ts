@@ -62,6 +62,18 @@ export function liveCheckoutUrl(raw: unknown, expected: LiveOrderIdentity) {
   return url.href;
 }
 
+// An authenticated initial Checkout Pro order may omit status_detail and
+// total_paid_amount. Absence is NOT proof of zero for terminal states.
+export function isInitialCheckout(raw: Record<string, unknown>): boolean {
+  if (raw.status !== "created" || (raw.status_detail !== undefined && raw.status_detail !== "created")) return false;
+  if (raw.total_paid_amount !== undefined && remoteMoneyCents(raw.total_paid_amount) !== 0) return false;
+  const tx = raw.transactions;
+  if (tx === undefined) return true;
+  if (!tx || typeof tx !== "object" || Array.isArray(tx)) return false;
+  const payments = (tx as Record<string, unknown>).payments;
+  return payments === undefined || (Array.isArray(payments) && payments.length === 0);
+}
+
 export type LiveDecision = "PENDING" | "APPROVE" | "RELEASE_CANCELED" | "RELEASE_EXPIRED" | "REVIEW";
 export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDecision {
   const remote = verifyLiveOrder(raw, expected);
@@ -77,7 +89,8 @@ export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDec
   if (remote.status === "expired" && remote.status_detail === "expired") {
     return paid === 0 ? "RELEASE_EXPIRED" : "REVIEW";
   }
-  if (["created", "processing", "action_required"].includes(String(remote.status)) && paid === 0) {
+  if (isInitialCheckout(remote)) return "PENDING";
+  if (["processing", "action_required"].includes(String(remote.status)) && paid === 0) {
     return "PENDING";
   }
   // Refunds, disputes, unknown/missing states and failed attempts need reconciliation.

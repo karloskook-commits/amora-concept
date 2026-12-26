@@ -234,6 +234,8 @@ export default function CartPage() {
       setLiveRegistered({ number: d.number, checkoutUrl: d.checkoutUrl, notice: d.notice });
       clear(); setCompleted(true);
       setNotice({ text: d.notice || ("Pedido #" + d.number + " reservado. Conclua o pagamento pelo Mercado Pago.") });
+      // The backend only returns a checkout URL after verifying order identity.
+      if (typeof d.checkoutUrl === "string" && d.checkoutUrl) window.location.assign(d.checkoutUrl);
     } catch (e) {
       setNotice({ text: e instanceof Error ? e.message : "Confira Meus pedidos antes de tentar novamente.", error: true });
     } finally { setBusy(false); checkoutLock.current = false; }
@@ -277,18 +279,23 @@ export default function CartPage() {
       </nav>
       <span className="eyebrow">SUA SELEÇÃO</span>
       <h1 className="page-title">Sacola de compras</h1>
-      {notice && <div ref={noticeRef} className={notice.error ? styles.error : styles.success} role={notice.error ? "alert" : "status"}>{notice.text}</div>}
+      {notice && <div ref={noticeRef} className={notice.error ? styles.error : styles.success} role={notice.error ? "alert" : "status"}>
+        <div>{notice.text}</div>
+        {user && /(?:meus |seus )?pedidos?/i.test(notice.text) && <div className={styles.noticeActions}>
+          <Link className="button button-outline button-small" href="/conta#pedidos">Acessar meus pedidos</Link>
+        </div>}
+      </div>}
       {liveRegistered && <div className="panel-card" style={{ marginBottom: 20 }}>
         <h2>Pedido #{liveRegistered.number}</h2>
         <p>{liveRegistered.notice || "Conclua o pagamento no ambiente seguro do Mercado Pago. A confirmação será feita pela loja com a operadora."}</p>
         {liveRegistered.checkoutUrl && <a className="button" href={liveRegistered.checkoutUrl}>Pagar com Mercado Pago</a>}
-        <Link className="button button-outline" href="/conta">Meus pedidos</Link>
+        <Link className="button button-outline" href="/conta#pedidos">Meus pedidos</Link>
       </div>}
       {!ready ? <p role="status">Carregando sua sacola...</p> : !items.length ?
         <div className="empty-state">
           <p>{completed ? "Você pode continuar explorando nossas peças." : "Sua sacola está vazia."}</p>
           <Link className="button" href="/produtos">Explorar peças</Link>
-          {completed && <Link className={`button button-outline ${styles.ordersLink}`} href="/conta">Consultar pedidos</Link>}
+          {(completed || user) && <Link className={`button button-outline ${styles.ordersLink}`} href="/conta#pedidos">Meus pedidos</Link>}
         </div> :
         <div className={`cart-layout ${styles.cartLayout}`}>
           <div className="cart-list">
@@ -387,7 +394,8 @@ export default function CartPage() {
                   <button type="button" className="button full-button" disabled={locked || accountLoading || !!loadError || !user || !selectedOption || selectedOption.provider === "MELHOR_ENVIO_TESTE"} onClick={startLivePayment}>
                     {busy ? "Reservando pedido..." : "Finalizar e pagar"}
                   </button>
-                  <p className={styles.hint}>Já iniciou uma compra? <Link href="/conta">Consulte seus pedidos</Link> para pagar, conferir ou cancelar.</p>
+                  <p className={styles.hint}>Já iniciou uma compra? Consulte seus pedidos para pagar, conferir ou cancelar.</p>
+                  {user && <Link className="button button-outline full-button" href="/conta#pedidos">Meus pedidos</Link>}
                 </div> : paymentEnabled ? <div className={styles.payment}>
                   <strong>Pagamento com Mercado Pago</strong>
                   <p className={styles.hint}>Ambiente de teste · As opções de pagamento dependem das credenciais de teste. Pix pode não estar disponível. Não use cartão real nem efetue pagamento real.</p>

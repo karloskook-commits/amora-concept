@@ -68,12 +68,13 @@ export default function Header() {
         <Suspense fallback={<NavigationLinks pathname={pathname} category={null}/>}>
           <Navigation pathname={pathname}/>
         </Suspense>
-        <div className="header-actions">
+        <div className={`header-actions ${styles.accountActions}`}>
           <Link href="/favoritos" aria-label="Favoritos" className={pathname === "/favoritos" ? styles.active : undefined} aria-current={pathname === "/favoritos" ? "page" : undefined}>♡</Link>
           <Link href="/carrinho" aria-label={`Sacola de compras, ${count} itens`} className={pathname === "/carrinho" ? styles.active : undefined} aria-current={pathname === "/carrinho" ? "page" : undefined}>Sacola (<span aria-live="polite">{count}</span>)</Link>
           {user ? <>
+            <Link href="/conta#pedidos" className={styles.ordersShortcut}>Meus pedidos</Link>
             <Link href={user.role === "ADMIN" ? "/admin" : "/conta"} className={accountActive ? styles.active : undefined}
-              aria-current={accountActive ? "location" : undefined}>{user.name.split(" ")[0]}</Link>
+              aria-current={accountActive ? "location" : undefined} aria-label={user.role === "ADMIN" ? "Painel administrativo" : "Minha conta"}>{user.name.split(" ")[0]}</Link>
             <button className="link-button" onClick={logout}>Sair</button>
           </> : <Link href="/login" className={pathname === "/login" || pathname === "/cadastro" ? styles.active : undefined} aria-current={pathname === "/login" ? "page" : pathname === "/cadastro" ? "location" : undefined}>Entrar</Link>}
         </div>

@@ -53,7 +53,11 @@ export default function AdminOrders() {
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Falha ao consultar o pagamento.");
       await load();
-      setMessage(d.review || d.paymentStatus === "REVISAO" ? "Pagamento requer revisão pela loja. Não despache até conferir." : "Resultado confirmado pelo Mercado Pago.");
+      setMessage(d.review || d.paymentStatus === "REVISAO"
+        ? "O Mercado Pago ainda não confirmou uma situação segura para envio. Verifique o estado da cobrança antes de despachar."
+        : d.paymentStatus === "APROVADO" ? "Pagamento aprovado automaticamente pelo Mercado Pago."
+        : d.status === "CANCELADO" ? "Pedido encerrado pelo Mercado Pago."
+        : "Aguardando pagamento do cliente. A confirmação é automática.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Falha ao consultar o pagamento."); }
     finally { setBusy(""); }
   }

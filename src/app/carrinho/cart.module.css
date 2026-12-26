@@ -48,3 +48,6 @@
 .payment>strong{color:var(--plum)}
 .paymentResult{display:grid;gap:10px;background:#fbf3f1;border:1px solid var(--line);border-radius:8px;padding:12px;overflow-wrap:anywhere}
 .paymentResult p{margin:0}
+
+.noticeActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.noticeActions :global(.button) { white-space: normal; text-align: center; }

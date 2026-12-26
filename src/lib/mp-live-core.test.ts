@@ -65,3 +65,20 @@ test("expiracao verificavel sem pagamento libera reserva", () => {
   assert.equal(liveDecision({ ...remote, status: "expired", status_detail: "expired" }, expected), "RELEASE_EXPIRED");
   assert.equal(liveDecision({ ...remote, status: "expired", status_detail: "expired", total_paid_amount: "1.00" }, expected), "REVIEW");
 });
+
+test("order criada sem os campos opcionais e pendente e pode abrir checkout", () => {
+  const { status_detail: _detail, total_paid_amount: _paid, ...created } = remote;
+  assert.equal(liveDecision(created, expected), "PENDING");
+  assert.equal(liveCheckoutUrl(created, expected), remote.checkout_url);
+  assert.equal(liveDecision({ ...created, transactions: { payments: [] } }, expected), "PENDING");
+  for (const patch of [
+    { total_paid_amount: "1.00" },
+    { total_paid_amount: null },
+    { total_paid_amount: "malformado" },
+    { status_detail: "accredited" },
+    { transactions: { payments: [{ status: "processed" }] } },
+    { status: "processed", status_detail: "accredited" },
+    { status: "canceled", status_detail: "canceled" },
+    { status: "expired", status_detail: "expired" },
+  ]) assert.equal(liveDecision({ ...created, ...patch }, expected), "REVIEW");
+});

@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import type { LiveConfig } from "./mp-live-config";
-import { liveDecision, liveCheckoutUrl, verifyLiveOrder } from "./mp-live-core";
+import { liveDecision, liveCheckoutUrl, verifyLiveOrder, isInitialCheckout } from "./mp-live-core";
 import { createReservedOrder, confirmVerifiedOrderPayment, releaseVerifiedUnpaidOrder, type ReservedOrderDraft } from "./order-inventory";
 import { isPaidOrderStatus } from "./inventory-rules";
 import { liveProvider, type LiveChargeDraft } from "./mp-live-provider";
@@ -96,7 +96,14 @@ export async function applyLiveRemote(db: PrismaClient, raw: unknown, config: Li
     const older = typeof meta.lastUpdated === "number" && date < meta.lastUpdated;
     if (older) return publicResult(order, config);
     const conflicting = date === meta.lastUpdated && meta.lastDecision !== undefined && meta.lastDecision !== decision;
-    if (conflicting) throw new Error("Respostas de pagamento divergentes. Consulte novamente.");
+    // Recovery for orders incorrectly marked REVIEW by the old parser:
+    // reclassify only an initial, verified, unpaid reservation without a payment
+    // attempt, even if the provider's last_updated_date has not advanced.
+    const recoverInitial = conflicting && meta.lastDecision === "REVIEW" &&
+      decision === "PENDING" && isInitialCheckout(remote) &&
+      order.status === "AGUARDANDO_PAGAMENTO" && order.paymentStatus === "PENDENTE" &&
+      order.stockReserved;
+    if (conflicting && !recoverInitial) throw new Error("Respostas de pagamento divergentes. Consulte novamente.");
     const collision = await tx.order.findFirst({ where: { mpPreferenceId: remote.id, id: { not: order.id } }, select: { id: true } });
     if (collision) throw new Error("Identificador remoto já associado a outro pedido.");
     if (typeof remote.checkout_url === "string") meta.checkoutUrl = liveCheckoutUrl(raw, expected);
