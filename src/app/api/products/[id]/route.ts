@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { categorySlug, productInput, productError } from "@/lib/product-input";
+import { CatalogError, reserveProductSku } from "@/lib/brand-codes";
 
 import { stockSnapshotInput, sameStockSnapshot } from "@/lib/stock-edit";
 
@@ -22,7 +23,11 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       const current = await tx.product.findFirst({ where: { id, active: true }, include: { variants: true } });
       if (!current) return null;
       if (!sameStockSnapshot(expected.data.expectedStock, current.variants)) return { staleStock: true as const };
-      const sku = data.sku || current.sku;
+      const brandId = current.brandId || data.brandId || null;
+      if (current.brandId && data.brandId && current.brandId !== data.brandId)
+        throw new CatalogError("A marca já vinculada a este produto não pode ser trocada.");
+      const brand = brandId ? await tx.brand.findUnique({ where: { id: brandId } }) : null;
+      if (brandId && !brand) throw new CatalogError("Marca não encontrada.");
       // Preserve IDs and SKUs of unchanged size/color pairs, including their order references.
       const samePair = (a: { size: string; color: string }, b: { size: string; color: string }) =>
         a.size === b.size && a.color === b.color;
@@ -34,6 +39,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
         if (openOrders) return { blocked: true as const };
         await tx.productVariant.deleteMany({ where: { productId: id, id: { in: removedIds } } });
       }
+      const sku = await reserveProductSku(tx, id, brand, data.sku, current.sku);
       const category = await tx.category.upsert({
         where: { slug: categorySlug(data.category) },
         update: {},
@@ -52,11 +58,11 @@ export async function PATCH(request: NextRequest, { params }: Context) {
         data: {
           name: data.name, description: data.description, categoryId: category.id, gender: data.gender,
           priceCents: data.price, promoCents: data.promoPrice, saleCents: data.promoPrice ?? data.price,
-          sku, fabric: data.fabric, care: data.care, featured: data.featured,
+          sku, brandId, fabric: data.fabric, care: data.care, featured: data.featured,
           weightGrams: data.weightGrams, heightCm: data.heightCm, widthCm: data.widthCm, lengthCm: data.lengthCm,
           images: { deleteMany: {}, create: data.images.map((url, position) => ({ url, alt: data.name, position })) },
         },
-        include: { category: true, images: { orderBy: { position: "asc" } }, variants: true },
+        include: { category: true, brand: { select: { id: true, name: true, prefix: true } }, images: { orderBy: { position: "asc" } }, variants: true },
       });
     });
     if (!product) return NextResponse.json({ error: "Produto não encontrado." }, { status: 404 });

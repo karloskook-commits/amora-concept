@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { existsSync, readFileSync, statSync, realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
+import { migrateBrands } from "./migrar-marcas.mjs";
 
 const port = Number(process.env.PORT || 10000);
 function maintenance(reason) {
@@ -44,9 +45,19 @@ try {
   const reason=validate();
   if(reason) maintenance(reason);
   else {
-    const child=spawn(process.execPath,["node_modules/next/dist/bin/next","start","-H","0.0.0.0","-p",String(port)],{stdio:"inherit"});
-    for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>child.kill(signal));
-    child.on("exit",(code,signal)=>process.exit(code ?? (signal?1:0)));
-    child.on("error",()=>process.exit(1));
+    let migrated;
+    try {
+      migrated = migrateBrands("/var/data/dev.db", "/var/data/.amora-backups-marcas");
+      if (migrated.changed) console.log("Amora: migracao de marcas concluida. Backup privado preservado.");
+    } catch (err) {
+      console.error("Amora: falha na migracao de marcas.", err instanceof Error ? err.message : "Erro inesperado.");
+      maintenance("Banco requer conferência antes de iniciar.");
+    }
+    if (migrated) {
+      const child=spawn(process.execPath,["node_modules/next/dist/bin/next","start","-H","0.0.0.0","-p",String(port)],{stdio:"inherit"});
+      for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>child.kill(signal));
+      child.on("exit",(code,signal)=>process.exit(code ?? (signal?1:0)));
+      child.on("error",()=>process.exit(1));
+    }
   }
 } catch { maintenance("Conferir configuração e montagem do disco."); }

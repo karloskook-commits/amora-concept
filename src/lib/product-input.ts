@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { slugify } from "@/lib/slug";
+import { CatalogError } from "./brand-codes";
 
 const pricePattern = /^(?:\d+(?:[,.]\d{1,2})?|\d{1,3}(?:\.\d{3})+,\d{1,2})$/;
 const price = z.string().trim().regex(pricePattern, "Informe um preço válido (ex.: 149,90).").transform((v) => {
@@ -15,6 +16,7 @@ export const productInput = z.object({
   price,
   promoPrice: z.union([z.literal(""), price]).default("").transform((v) => v === "" ? null : v),
   sku: z.string().trim().max(100).default(""),
+  brandId: z.string().trim().max(100).default(""),
   fabric: z.string().max(1000).default(""),
   care: z.string().max(1000).default(""),
   featured: z.boolean().default(false),
@@ -51,6 +53,7 @@ export function categorySlug(name: string) {
 }
 
 export function productError(error: unknown) {
+  if (error instanceof CatalogError) return { error: error.message, status: 400 };
   if (typeof error === "object" && error !== null && "code" in error) {
     if (error.code === "P2002") return { error: "Já existe um produto com esse SKU ou uma variação repetida.", status: 409 };
     if (error.code === "P2025") return { error: "Produto não encontrado.", status: 404 };

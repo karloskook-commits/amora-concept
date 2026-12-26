@@ -4,21 +4,28 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { money } from "@/lib/money";
 import styles from "./products.module.css";
 
+type Brand = { id: string; name: string; prefix: string; nextNumber: number };
 type Product = {
   id: string; name: string; description: string; sku: string; priceCents: number;
   promoCents: number | null; saleCents: number; gender: string; fabric: string; care: string;
   weightGrams: number; heightCm: number; widthCm: number; lengthCm: number;
+  brand: Pick<Brand, "id" | "name" | "prefix"> | null;
   featured: boolean; category: { name: string }; images: { url: string; alt: string }[];
-  variants: { id: string; size: string; color: string; stock: number; colorHex: string }[];
+  variants: { id: string; sku: string; size: string; color: string; stock: number; colorHex: string }[];
 };
 type VariantForm = { size: string; color: string; stock: string; colorHex: string };
 const blankVariant = (): VariantForm => ({ size: "P", color: "Vinho", stock: "0", colorHex: "#5A2A45" });
-const blankForm = () => ({ name: "", description: "", category: "Scrubs", gender: "feminino", price: "", promoPrice: "", sku: "", fabric: "", care: "", featured: false, weightGrams: "", heightCm: "", widthCm: "", lengthCm: "" });
+const blankForm = () => ({ name: "", description: "", category: "Scrubs", gender: "feminino", price: "", promoPrice: "", sku: "", brandId: "", fabric: "", care: "", featured: false, weightGrams: "", heightCm: "", widthCm: "", lengthCm: "" });
 const centsInput = (value: number) => (value / 100).toFixed(2).replace(".", ",");
 const categories = ["Scrubs", "Moda fitness", "Acessórios"];
 
 export default function AdminProducts() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [newBrand, setNewBrand] = useState("");
+  const [addingBrand, setAddingBrand] = useState(false);
+  const [search, setSearch] = useState("");
+  const [brandFilter, setBrandFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,10 +44,11 @@ export default function AdminProducts() {
   async function load() {
     setLoading(true);
     try {
-      const r = await fetch("/api/products", { cache: "no-store" });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || "Não foi possível carregar os produtos.");
+      const [r, b] = await Promise.all([fetch("/api/products", { cache: "no-store" }), fetch("/api/brands", { cache: "no-store" })]);
+      const [d, bd] = await Promise.all([r.json(), b.json()]);
+      if (!r.ok || !b.ok) throw new Error(d.error || bd.error || "Não foi possível carregar os produtos e marcas.");
       setProducts(d.products || []);
+      setBrands(bd.brands || []);
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : "Não foi possível carregar os produtos.", error: true });
     } finally { setLoading(false); }
@@ -57,10 +65,11 @@ export default function AdminProducts() {
     if (notice) noticeRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [notice]);
 
-  function resetForm() {
+  function resetForm(brandId = "") {
     setEditingId(null);
     setExpectedStock([]);
-    setForm(blankForm());
+    setForm({ ...blankForm(), brandId });
+    setNewBrand("");
     setImages([]);
     setVariants([blankVariant()]);
   }
@@ -73,7 +82,7 @@ export default function AdminProducts() {
       name: product.name, description: product.description, category: product.category.name,
       gender: product.gender, price: centsInput(product.priceCents),
       promoPrice: product.promoCents === null ? "" : centsInput(product.promoCents),
-      sku: product.sku, fabric: product.fabric, care: product.care, featured: product.featured,
+      sku: product.sku, brandId: product.brand?.id || "", fabric: product.fabric, care: product.care, featured: product.featured,
       weightGrams: String(product.weightGrams), heightCm: String(product.heightCm),
       widthCm: String(product.widthCm), lengthCm: String(product.lengthCm),
     });
@@ -114,9 +123,26 @@ export default function AdminProducts() {
     setVariants(old => old.map((v, i) => i === index ? { ...v, [field]: value } : v));
   }
 
+  async function addBrand() {
+    if (addingBrand || busy || uploading || !newBrand.trim()) return;
+    setAddingBrand(true);
+    setNotice(null);
+    try {
+      const r = await fetch("/api/brands", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newBrand }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Não foi possível cadastrar a marca.");
+      setBrands(old => [...old.filter(b => b.id !== d.brand.id), d.brand].sort((a,b) => a.name.localeCompare(b.name, "pt-BR")));
+      setForm(old => ({ ...old, brandId: d.brand.id }));
+      setNewBrand("");
+      setNotice({ text: `Marca ${d.brand.name} selecionada. Código fixo: ${d.brand.prefix}.` });
+    } catch (error) { setNotice({ text: error instanceof Error ? error.message : "Falha ao cadastrar a marca.", error: true }); }
+    finally { setAddingBrand(false); }
+  }
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || uploading) return;
+    if (busy || uploading || addingBrand) return;
     setBusy(true);
     setNotice(null);
     const wasEditing = Boolean(editingId);
@@ -130,8 +156,13 @@ export default function AdminProducts() {
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Não foi possível salvar o produto.");
       setProducts(old => wasEditing ? old.map(p => p.id === d.product.id ? d.product : p) : [d.product, ...old]);
-      resetForm();
-      setNotice({ text: wasEditing ? "Alterações salvas com sucesso!" : "Produto cadastrado com sucesso!" });
+      resetForm(d.product.brand?.id || "");
+      setNotice({ text: (wasEditing ? "Alterações salvas. " : "Produto cadastrado. ") + "SKU: " + d.product.sku });
+      // Refresh the next sequence after each successful registration.
+      try {
+        const b = await fetch("/api/brands", { cache: "no-store" });
+        if (b.ok) setBrands((await b.json()).brands || []);
+      } catch { /* The server always assigns the authoritative code. */ }
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : "Erro de conexão. Tente novamente.", error: true });
     } finally { setBusy(false); }
@@ -160,7 +191,12 @@ export default function AdminProducts() {
     } finally { setBusy(false); }
   }
 
-  const locked = busy || uploading;
+  const locked = busy || uploading || addingBrand;
+  const selectedBrand = brands.find(b => b.id === form.brandId);
+  const editingBrandLocked = !!products.find(p => p.id === editingId)?.brand;
+  const canon = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const filteredProducts = products.filter(p => (!brandFilter || (brandFilter === "none" ? !p.brand : p.brand?.id === brandFilter)) &&
+    canon([p.name, p.sku, p.brand?.name || "", p.brand?.prefix || "", ...p.variants.map(v => v.sku)].join(" ")).includes(canon(search)));
   const categoryOptions = [...new Set([...categories, ...products.map(p => p.category.name), form.category])];
 
   return (
@@ -178,6 +214,19 @@ export default function AdminProducts() {
           {editingId && <p className={styles.editing}>Editando: {products.find(p => p.id === editingId)?.name || form.name}</p>}
           <fieldset disabled={locked} className="stack-form">
             <label>Nome do produto<input required value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}/></label>
+            <label>Marca<select required={!editingId} disabled={editingBrandLocked} value={form.brandId}
+              onChange={e => setForm(f => ({ ...f, brandId: e.target.value, sku: editingId ? f.sku : "" }))}>
+              <option value="">{editingId ? "Sem marca cadastrada" : "Selecione uma marca"}</option>
+              {brands.map(b => <option key={b.id} value={b.id}>{b.name} · {b.prefix}</option>)}
+            </select></label>
+            {!editingBrandLocked && <div className="variant-editor">
+              <label>Nova marca<input value={newBrand} maxLength={80} placeholder="Ex.: Amora" onChange={e => setNewBrand(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void addBrand(); } }}/></label>
+              <button type="button" className="button button-outline button-small" disabled={locked || newBrand.trim().length < 2} onClick={addBrand}>
+                {addingBrand ? "Cadastrando..." : "Cadastrar / selecionar marca"}
+              </button>
+              <p className={styles.hint}>Se a marca já existir, o mesmo código será utilizado.</p>
+            </div>}
             <label>Descrição<textarea value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))}/></label>
             <div className="form-two">
               <label>Categoria<select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}>
@@ -192,7 +241,8 @@ export default function AdminProducts() {
               <label>Preço promocional<input inputMode="decimal" placeholder="Opcional" value={form.promoPrice} onChange={e => setForm(f => ({ ...f, promoPrice: e.target.value }))}/></label>
             </div>
             <div className="form-two">
-              <label>SKU<input placeholder="AM-001" value={form.sku} onChange={e => setForm(f => ({ ...f, sku: e.target.value }))}/></label>
+              <label>SKU<input maxLength={100} placeholder={selectedBrand ? selectedBrand.prefix + "-" + String(selectedBrand.nextNumber).padStart(4,"0") : "Gerado ao salvar"} value={form.sku} onChange={e => setForm(f => ({ ...f, sku: e.target.value }))}/>
+                <small className={styles.hint}>{editingId ? "O código atual é preservado se não for alterado." : "Deixe vazio para gerar o próximo código da marca."}</small></label>
               <label>Tecido/composição<input value={form.fabric} onChange={e => setForm(f => ({ ...f, fabric: e.target.value }))}/></label>
             </div>
             <label>Cuidados com a peça<input value={form.care} onChange={e => setForm(f => ({ ...f, care: e.target.value }))}/></label>
@@ -240,11 +290,20 @@ export default function AdminProducts() {
 
         <div className="panel-card">
           <h2>Produtos cadastrados</h2>
-          {loading ? <p role="status">Carregando produtos...</p> : products.length ? products.map(p => (
+          <div className="stack-form">
+            <label>Buscar por nome, marca ou SKU<input type="search" placeholder="Ex.: AMO-0001" value={search} onChange={e => setSearch(e.target.value)}/></label>
+            <label>Filtrar marca<select value={brandFilter} onChange={e => setBrandFilter(e.target.value)}>
+              <option value="">Todas as marcas</option><option value="none">Sem marca</option>
+              {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select></label>
+            {!loading && <small role="status">{filteredProducts.length} de {products.length} produtos</small>}
+          </div>
+          {loading ? <p role="status">Carregando produtos...</p> : filteredProducts.length ? filteredProducts.map(p => (
             <div className="admin-product-row" key={p.id}>
               <div>
                 <strong>{p.name}</strong>
-                <small>{p.sku} · {money(p.saleCents)}</small>
+                <small>{p.brand?.name || "Sem marca"} · SKU: {p.sku} · {money(p.saleCents)}</small>
+                {p.variants.every(v => v.stock === 0) && <small>Esgotado — SKU preservado</small>}
                 <small>{p.variants.map(v => `${v.size}/${v.color}: ${v.stock}`).join(" · ")}</small>
                 {editingId === p.id && <small className={styles.editing}>Em edição</small>}
               </div>
@@ -253,13 +312,13 @@ export default function AdminProducts() {
                 <button type="button" className={styles.deleteButton} disabled={locked} onClick={() => openDelete(p)}>Apagar</button>
               </div>
             </div>
-          )) : <p>Nenhum produto cadastrado ainda.</p>}
+          )) : <p>{products.length ? "Nenhum produto corresponde à busca." : "Nenhum produto cadastrado ainda."}</p>}
         </div>
       </div>
       <dialog ref={dialog} className={styles.dialog} aria-labelledby="delete-title" aria-describedby="delete-description"
         onCancel={e => { e.preventDefault(); if (!busy) setPendingDelete(null); }}>
         <h2 id="delete-title">Apagar produto?</h2>
-        <p id="delete-description">Você está prestes a apagar <strong>{pendingDelete?.name}</strong> da loja. Essa ação não poderá ser desfeita. Os pedidos concluídos continuam no histórico.</p>
+        <p id="delete-description">Você está prestes a apagar <strong>{pendingDelete?.name}</strong> da loja. Essa ação não poderá ser desfeita. Os pedidos concluídos continuam no histórico. O SKU ficará reservado e não será reutilizado. Para repor estoque depois, não apague a peça.</p>
         {deleteError && <p className={styles.error} role="alert">{deleteError}</p>}
         <div className={styles.dialogActions}>
           <button autoFocus type="button" className="button button-outline" disabled={busy} onClick={() => setPendingDelete(null)}>Cancelar</button>
