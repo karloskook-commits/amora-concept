@@ -227,6 +227,26 @@ async function main() {
   await applyLiveRemote(p,pixRemote,pixConfig,pixId);
   assert.equal(await stock(),2);
   console.log("4. Pix direto: sandbox recusado, mesmo QR recuperado, aprovação automática, duas integrações isoladas.");
+
+  failCreate=false;
+  const d5=draft(users[1],"legacy-canceled-pix",1);
+  const oldPix=await reserve(d5,users[1]);
+  assert.equal(await stock(),1);
+  await resumeLiveOrder(p,oldPix.order,config,provider,true);
+  const oldLinked=await p.order.findUniqueOrThrow({where:{id:d5.id},include:{items:true}});
+  const oldRid=oldLinked.mpPreferenceId!;
+  const canceled=update(oldRid,{status:"canceled",status_detail:"canceled",total_paid_amount:undefined,
+    transactions:{payments:[{id:"PAYLEGACYCANCEL001",status:"canceled",status_detail:"canceled_transaction",amount:"120",payment_method:{id:"pix",type:"bank_transfer"}}]}});
+  const oldSnapshot=JSON.parse(oldLinked.addressSnapshot);
+  oldSnapshot._mp.lastUpdated=Date.parse(String(canceled.last_updated_date));
+  oldSnapshot._mp.lastDecision="REVIEW";
+  oldSnapshot._mp.review=true;
+  await p.order.update({where:{id:d5.id},data:{addressSnapshot:JSON.stringify(oldSnapshot)}});
+  assert.equal((await applyLiveRemote(p,canceled,config,oldRid))?.status,"CANCELADO");
+  assert.equal(await stock(),2);
+  assert.equal((await applyLiveRemote(p,canceled,config,oldRid))?.paymentStatus,"CANCELADO");
+  assert.equal(await stock(),2);
+  console.log("5. Pix antigo cancelado: recupera REVIEW da mesma versao e restitui exatamente uma unidade.");
   console.log("OK: checkout real validado com provedor FICTICIO. Nenhuma cobranca real ou dado da loja foi utilizado.");
 }
 main().catch(error=>{console.error(error); process.exitCode=1;}).finally(async()=>{

@@ -116,3 +116,39 @@ test("campos de Pix pendente nunca autorizam venda ou devolucao de estoque", () 
     { status: "expired", status_detail: "expired" },
   ]) assert.equal(liveDecision({ ...waitingPix, ...terminal }, expected), "REVIEW");
 });
+
+const canceledPixPayment = {
+  id: "PAYCANCELEDFIXTURE001", amount: "35.90",
+  status: "canceled", status_detail: "canceled_transaction",
+  payment_method: { id: "pix", type: "bank_transfer" },
+};
+const canceledPixRemote = { ...remote, status: "canceled", status_detail: "canceled",
+  total_paid_amount: undefined, transactions: { payments: [canceledPixPayment] } };
+
+test("cancelamento terminal do Pix Pro sem total pago documentado encerra a reserva", () => {
+  assert.equal(liveDecision(canceledPixRemote, expected), "RELEASE_CANCELED");
+  assert.equal(liveDecision({ ...canceledPixRemote, status_detail: "canceled_transaction" }, expected), "RELEASE_CANCELED");
+  assert.equal(liveDecision({ ...canceledPixRemote, total_paid_amount: "0.00",
+    transactions: { payments: [{ ...canceledPixPayment, paid_amount: "0" }] } }, expected), "RELEASE_CANCELED");
+});
+
+test("cancelamento Pix sem valor pago exige uma única transação terminal correspondente", () => {
+  for (const patch of [
+    { transactions: undefined },
+    { transactions: { payments: [] } },
+    { transactions: { payments: [canceledPixPayment, canceledPixPayment] } },
+    { status: "refunded" }, { status_detail: "waiting_transfer" },
+    { total_paid_amount: "20.00" }, { total_paid_amount: null },
+    { total_confirmed_amount: "35.90" }, { total_refunded_amount: "35.90" },
+    { refunds: [{ amount: "35.90" }] },
+  ]) assert.equal(liveDecision({ ...canceledPixRemote, ...patch }, expected), "REVIEW");
+  for (const patch of [
+    { status: "processed" }, { status_detail: "accredited" },
+    { status_detail: "waiting_transfer" }, { amount: "35.89" },
+    { paid_amount: "1.00" }, { paid_amount: null },
+    { confirmed_amount: "35.90" }, { refunded_amount: "35.90" },
+    { payment_method: { id: "visa", type: "credit_card" } },
+  ]) assert.equal(liveDecision({ ...canceledPixRemote, transactions: { payments: [{...canceledPixPayment, ...patch}] } }, expected), "REVIEW");
+  assert.equal(liveDecision({ ...canceledPixRemote, total_paid_amount: "0.00",
+    transactions: { payments: [{...canceledPixPayment, paid_amount: "1.00"}] } }, expected), "REVIEW");
+});

@@ -73,3 +73,12 @@ test("payload Pix automático não contém credencial, cartão ou dados de sandb
   assert.throws(()=>buildPixPayload({...d,totalCents:4999},LIVE_ORIGIN));
   assert.deepEqual(buildLivePayload({...d,excludePix:true},LIVE_ORIGIN).config.payment_method?.not_allowed_types,["bank_transfer"]);
 });
+
+test("Pix direto cancelado em ambos os níveis dispensa campos de valor omitidos, nunca aceita valor pago", () => {
+  const canceled = { ...remote, status: "canceled", status_detail: "canceled", transactions: {
+    payments: [{ ...payment, status: "canceled", status_detail: "canceled_transaction" }]
+  } };
+  assert.equal(liveDecision(canceled, expected), "RELEASE_CANCELED");
+  assert.equal(liveDecision({ ...canceled, total_paid_amount: "50.00" }, expected), "REVIEW");
+  assert.equal(liveDecision({ ...canceled, transactions: { payments: [{ ...canceled.transactions.payments[0], confirmed_amount: "50.00" }] } }, expected), "REVIEW");
+});

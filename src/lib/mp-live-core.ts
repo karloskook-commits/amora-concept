@@ -99,6 +99,36 @@ export function isWaitingPixTransfer(raw: Record<string, unknown>, totalCents: n
     (payment.paid_amount === undefined || remoteMoneyCents(payment.paid_amount) === 0);
 }
 
+// The cancellation endpoint and GET document an explicit terminal transaction
+// state (canceled/canceled_transaction). A Pix can omit paid-amount fields in
+// this state; absence alone is NEVER enough. Both levels must be canceled,
+// exactly one corresponding Pix must exist, and no positive/invalid capture,
+// payment, refund or dispute evidence can be present.
+export function isConfirmedUnpaidPixCancellation(remote: Record<string, unknown>, totalCents: number): boolean {
+  if (remote.status !== "canceled" || !["canceled", "canceled_transaction"].includes(String(remote.status_detail))) return false;
+  const zeroOrAbsent = (value: unknown) => value === undefined || remoteMoneyCents(value) === 0;
+  const noEvents = (value: unknown) => value === undefined || (Array.isArray(value) && value.length === 0);
+  if (!["total_paid_amount", "total_confirmed_amount", "total_refunded_amount"].every(k => zeroOrAbsent(remote[k])) ||
+      !noEvents(remote.refunds) || !noEvents(remote.chargebacks)) return false;
+  const tx = remote.transactions;
+  if (!tx || typeof tx !== "object" || Array.isArray(tx)) return false;
+  const transaction = tx as Record<string, unknown>;
+  if (!noEvents(transaction.refunds) || !noEvents(transaction.chargebacks)) return false;
+  const payments = transaction.payments;
+  if (!Array.isArray(payments) || payments.length !== 1) return false;
+  const value = payments[0];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const payment = value as Record<string, unknown>;
+  if (payment.status !== "canceled" || payment.status_detail !== "canceled_transaction" ||
+      remoteMoneyCents(payment.amount) !== totalCents ||
+      !["paid_amount", "confirmed_amount", "refunded_amount"].every(k => zeroOrAbsent(payment[k])) ||
+      !noEvents(payment.refunds) || !noEvents(payment.chargebacks)) return false;
+  const method = payment.payment_method;
+  if (!method || typeof method !== "object" || Array.isArray(method)) return false;
+  const pm = method as Record<string, unknown>;
+  return pm.id === "pix" && (pm.type === undefined || pm.type === "bank_transfer");
+}
+
 export type LiveDecision = "PENDING" | "APPROVE" | "RELEASE_CANCELED" | "RELEASE_EXPIRED" | "REVIEW";
 export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDecision {
   const remote = verifyLiveOrder(raw, expected);
@@ -109,6 +139,7 @@ export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDec
     if (remote.status === "processed" && remote.status_detail === "accredited")
       return paid === expected.totalCents && txPaid === expected.totalCents &&
         payment.status === "processed" && payment.status_detail === "accredited" ? "APPROVE" : "REVIEW";
+    if (isConfirmedUnpaidPixCancellation(remote, expected.totalCents)) return "RELEASE_CANCELED";
     // Terminal status must agree at both levels and prove zero paid.
     if (paid === 0 && (payment.paid_amount === undefined || txPaid === 0)) {
       if (remote.status === "canceled" && remote.status_detail === "canceled" &&
@@ -125,10 +156,15 @@ export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDec
   if (remote.status === "processed" && remote.status_detail === "accredited") {
     return paid === expected.totalCents ? "APPROVE" : "REVIEW";
   }
+  if (isConfirmedUnpaidPixCancellation(remote, expected.totalCents)) return "RELEASE_CANCELED";
   // Checkout Pro Orders reports terminal unpaid expiration as canceled/canceled.
   // Do not release on a timeout, a failed payment attempt, or an ambiguous balance.
   if (remote.status === "canceled" && remote.status_detail === "canceled") {
-    return paid === 0 ? "RELEASE_CANCELED" : "REVIEW";
+    if (paid !== 0) return "REVIEW";
+    const payments = (remote.transactions as { payments?: unknown } | undefined)?.payments;
+    if (Array.isArray(payments) && payments.some(p => p?.payment_method?.id === "pix"))
+      return "REVIEW"; // Pix must satisfy the explicit transaction cancellation above.
+    return "RELEASE_CANCELED";
   }
   if (remote.status === "expired" && remote.status_detail === "expired") {
     return paid === 0 ? "RELEASE_EXPIRED" : "REVIEW";

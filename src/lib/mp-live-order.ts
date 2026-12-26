@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { orderChannel, type LiveConfig } from "./mp-live-config";
-import { liveDecision, liveCheckoutUrl, verifyLiveOrder, isInitialCheckout, isWaitingPixTransfer, verifiedPixPayment, pixDetails, type PixDetails } from "./mp-live-core";
+import { liveDecision, liveCheckoutUrl, verifyLiveOrder, isInitialCheckout, isWaitingPixTransfer, isConfirmedUnpaidPixCancellation, verifiedPixPayment, pixDetails, type PixDetails } from "./mp-live-core";
 import { createReservedOrder, confirmVerifiedOrderPayment, releaseVerifiedUnpaidOrder, type ReservedOrderDraft } from "./order-inventory";
 import { isPaidOrderStatus } from "./inventory-rules";
 import { liveProvider, type LiveChargeDraft } from "./mp-live-provider";
@@ -116,7 +116,14 @@ export async function applyLiveRemote(db: PrismaClient, raw: unknown, config: Li
       decision === "PENDING" && (isInitialCheckout(remote) || waitingPix) &&
       order.status === "AGUARDANDO_PAGAMENTO" && order.paymentStatus === "PENDENTE" &&
       order.stockReserved;
-    if (conflicting && !recoverPending) throw new Error("Respostas de pagamento divergentes. Consulte novamente.");
+    // Same-version recovery of legacy cancel responses previously recorded as
+    // REVIEW. Only a linked, still-unpaid reservation and the exact verified
+    // provider cancellation may be reclassified; no approved order can use it.
+    const recoverCanceled = conflicting && meta.lastDecision === "REVIEW" && meta.review === true &&
+      decision === "RELEASE_CANCELED" && isConfirmedUnpaidPixCancellation(remote, order.totalCents) &&
+      order.mpPreferenceId === remote.id && order.status === "AGUARDANDO_PAGAMENTO" &&
+      order.paymentStatus === "PENDENTE" && order.stockReserved;
+    if (conflicting && !recoverPending && !recoverCanceled) throw new Error("Respostas de pagamento divergentes. Consulte novamente.");
     const collision = await tx.order.findFirst({ where: { mpPreferenceId: remote.id, id: { not: order.id } }, select: { id: true } });
     if (collision) throw new Error("Identificador remoto já associado a outro pedido.");
     if (config.channel !== "pix" && typeof remote.checkout_url === "string") meta.checkoutUrl = liveCheckoutUrl(raw, expected);
