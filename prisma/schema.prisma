@@ -116,7 +116,28 @@ model Product {
   images      ProductImage[]
   variants    ProductVariant[]
   favorites   Favorite[]
+  management  ProductManagement?
   @@index([brandId])
+}
+
+// Dados comerciais privados; não incluir em consultas públicas.
+model ProductManagement {
+  productId         String  @id
+  purchaseCostCents Int
+  extraCostCents    Int     @default(0)
+  commissionBps     Int
+  supplierName      String  @default("")
+  manufacturerRef   String  @default("")
+  collection        String  @default("")
+  subcategoryName   String  @default("")
+  netWeightGrams    Int?
+  packagingType     String  @default("")
+  fiscalInfo        String  @default("")
+  minStock          Int     @default(0)
+  ncm               String  @default("")
+  cest              String  @default("")
+  availablePhysical Boolean @default(true)
+  product           Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 }
 
 model ProductImage {
@@ -132,6 +153,13 @@ model ProductVariant {
   id         String      @id @default(cuid())
   productId  String
   sku        String      @unique
+  barcode    String?     @unique
+  priceOverrideCents Int?
+  netWeightGrams     Int?
+  grossWeightGrams   Int?
+  packageHeightCm    Int?
+  packageWidthCm     Int?
+  packageLengthCm    Int?
   size       String
   color      String
   colorHex   String      @default("#5A2A45")
@@ -139,6 +167,8 @@ model ProductVariant {
   product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
   cartItems  CartItem[]
   orderItems OrderItem[]
+  receiptItems GoodsReceiptItem[]
+  receiptCost VariantStockCost?
 
   @@unique([productId, size, color])
 }
@@ -279,4 +309,74 @@ model ContactMessage {
   subject   String
   message   String
   createdAt DateTime @default(now())
+}
+
+// Entrada comercial de mercadorias. Dados privados da administração.
+model GoodsReceipt {
+  id               String                @id @default(cuid())
+  documentIdentity String                @unique
+  accessKey        String?               @unique
+  docType          String
+  docNumber        String
+  series           String                @default("")
+  supplierName     String
+  supplierDocument String                @default("")
+  purchaseDate     String
+  receivedDate     String
+  discountCents    Int
+  freightCents     Int
+  packagingCents   Int
+  otherCents       Int
+  totalCents       Int
+  paymentTerms     String                @default("")
+  notes            String                @default("")
+  xml              String?
+  pdfBase64        String?
+  hasXml           Boolean               @default(false)
+  hasPdf           Boolean               @default(false)
+  userId           String
+  userName         String
+  createdAt        DateTime              @default(now())
+  items            GoodsReceiptItem[]
+  payables         GoodsReceiptPayable[]
+  @@index([receivedDate])
+}
+
+model GoodsReceiptItem {
+  id                String         @id @default(cuid())
+  receiptId         String
+  variantId         String
+  productName       String
+  sku               String
+  size              String
+  color             String
+  quantity          Int
+  unitCostCents     Int
+  grossCents        Int
+  allocatedCents    Int
+  costTotalCents    Int
+  stockBefore       Int
+  stockAfter        Int
+  averageCostCents  Int
+  receipt           GoodsReceipt   @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  variant           ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  @@index([variantId])
+  @@index([receiptId])
+}
+
+model VariantStockCost {
+  variantId        String         @id
+  averageCostCents Int
+  variant          ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+}
+
+model GoodsReceiptPayable {
+  id          String       @id @default(cuid())
+  receiptId   String
+  number      Int
+  dueDate     String
+  amountCents Int
+  status      String       @default("PENDENTE")
+  receipt     GoodsReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  @@unique([receiptId, number])
 }
