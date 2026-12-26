@@ -74,6 +74,27 @@ export function isInitialCheckout(raw: Record<string, unknown>): boolean {
   return payments === undefined || (Array.isArray(payments) && payments.length === 0);
 }
 
+// A generated Pix awaiting bank transfer can omit both paid-amount fields.
+// This exception is ONLY for the verified, still-unpaid, nonterminal state.
+export function isWaitingPixTransfer(raw: Record<string, unknown>, totalCents: number): boolean {
+  if (raw.status !== "action_required" || raw.status_detail !== "waiting_transfer") return false;
+  if (raw.total_paid_amount !== undefined && remoteMoneyCents(raw.total_paid_amount) !== 0) return false;
+  const tx = raw.transactions;
+  if (!tx || typeof tx !== "object" || Array.isArray(tx)) return false;
+  const payments = (tx as Record<string, unknown>).payments;
+  if (!Array.isArray(payments) || payments.length !== 1) return false;
+  const value = payments[0];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const payment = value as Record<string, unknown>;
+  const method = payment.payment_method;
+  if (!method || typeof method !== "object" || Array.isArray(method)) return false;
+  const pm = method as Record<string, unknown>;
+  return payment.status === "action_required" && payment.status_detail === "waiting_transfer" &&
+    pm.id === "pix" && (pm.type === undefined || pm.type === "bank_transfer") &&
+    remoteMoneyCents(payment.amount) === totalCents &&
+    (payment.paid_amount === undefined || remoteMoneyCents(payment.paid_amount) === 0);
+}
+
 export type LiveDecision = "PENDING" | "APPROVE" | "RELEASE_CANCELED" | "RELEASE_EXPIRED" | "REVIEW";
 export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDecision {
   const remote = verifyLiveOrder(raw, expected);
@@ -90,6 +111,9 @@ export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDec
     return paid === 0 ? "RELEASE_EXPIRED" : "REVIEW";
   }
   if (isInitialCheckout(remote)) return "PENDING";
+  if (remote.status === "action_required" && remote.status_detail === "waiting_transfer") {
+    return isWaitingPixTransfer(remote, expected.totalCents) ? "PENDING" : "REVIEW";
+  }
   if (["processing", "action_required"].includes(String(remote.status)) && paid === 0) {
     return "PENDING";
   }

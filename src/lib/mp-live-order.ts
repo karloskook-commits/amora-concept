@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import type { LiveConfig } from "./mp-live-config";
-import { liveDecision, liveCheckoutUrl, verifyLiveOrder, isInitialCheckout } from "./mp-live-core";
+import { liveDecision, liveCheckoutUrl, verifyLiveOrder, isInitialCheckout, isWaitingPixTransfer } from "./mp-live-core";
 import { createReservedOrder, confirmVerifiedOrderPayment, releaseVerifiedUnpaidOrder, type ReservedOrderDraft } from "./order-inventory";
 import { isPaidOrderStatus } from "./inventory-rules";
 import { liveProvider, type LiveChargeDraft } from "./mp-live-provider";
@@ -97,13 +97,14 @@ export async function applyLiveRemote(db: PrismaClient, raw: unknown, config: Li
     if (older) return publicResult(order, config);
     const conflicting = date === meta.lastUpdated && meta.lastDecision !== undefined && meta.lastDecision !== decision;
     // Recovery for orders incorrectly marked REVIEW by the old parser:
-    // reclassify only an initial, verified, unpaid reservation without a payment
-    // attempt, even if the provider's last_updated_date has not advanced.
-    const recoverInitial = conflicting && meta.lastDecision === "REVIEW" &&
-      decision === "PENDING" && isInitialCheckout(remote) &&
+    // reclassify only a verified initial checkout or unpaid Pix reservation,
+    // even if the provider's last_updated_date has not advanced.
+    const waitingPix = isWaitingPixTransfer(remote, order.totalCents);
+    const recoverPending = conflicting && meta.lastDecision === "REVIEW" &&
+      decision === "PENDING" && (isInitialCheckout(remote) || waitingPix) &&
       order.status === "AGUARDANDO_PAGAMENTO" && order.paymentStatus === "PENDENTE" &&
       order.stockReserved;
-    if (conflicting && !recoverInitial) throw new Error("Respostas de pagamento divergentes. Consulte novamente.");
+    if (conflicting && !recoverPending) throw new Error("Respostas de pagamento divergentes. Consulte novamente.");
     const collision = await tx.order.findFirst({ where: { mpPreferenceId: remote.id, id: { not: order.id } }, select: { id: true } });
     if (collision) throw new Error("Identificador remoto já associado a outro pedido.");
     if (typeof remote.checkout_url === "string") meta.checkoutUrl = liveCheckoutUrl(raw, expected);
@@ -114,13 +115,16 @@ export async function applyLiveRemote(db: PrismaClient, raw: unknown, config: Li
     // Link early, including when a signed event reaches us before POST returns.
     order = await tx.order.update({ where: { id: order.id }, data: {
       mpPreferenceId: remote.id, addressSnapshot: JSON.stringify({ ...address, _mp: meta }),
+      ...((decision === "PENDING" || decision === "REVIEW") && order.status === "AGUARDANDO_PAGAMENTO" &&
+        order.paymentStatus === "PENDENTE" && order.stockReserved
+        ? { paymentMethod: decision === "PENDING" && waitingPix ? "PIX" : null } : {}),
     }, include: { items: true } });
 
     if (decision === "APPROVE") {
       if (order.status === "AGUARDANDO_PAGAMENTO" && order.paymentStatus === "PENDENTE") {
         await confirmVerifiedOrderPayment(tx, { orderId: order.id, providerOrderId: remote.id, paidCents: order.totalCents });
         const method = paidMethod(remote);
-        if (method) await tx.order.update({ where: { id: order.id }, data: { paymentMethod: method } });
+        await tx.order.update({ where: { id: order.id }, data: { paymentMethod: method ?? null } });
       } else if (!(order.paymentStatus === "APROVADO" && isPaidOrderStatus(order.status))) {
         // Contradictory terminal state: never make a new sale or alter stock.
         await tx.order.update({ where: { id: order.id }, data: { paymentStatus: "REVISAO" } });
@@ -159,7 +163,7 @@ export async function resumeLiveOrder(db: PrismaClient, order: Order, config: Li
   const result = await applyLiveRemote(db, raw, config, verified.id, order.id);
   if (!result) throw new Error("Não foi possível conciliar a cobrança.");
   if (!allowOpen || result.status !== "AGUARDANDO_PAGAMENTO" || result.paymentStatus !== "PENDENTE" || result.review ||
-      !(verified.status === "created" || (verified.status === "action_required" && verified.status_detail === "waiting_payment"))) return result;
+      !(verified.status === "created" || (verified.status === "action_required" && verified.status_detail === "waiting_payment") || isWaitingPixTransfer(verified, order.totalCents))) return result;
   // GET may omit checkout_url; reuse the original verified URL, or construct
   // the documented redirect for the verified remote ID only.
   const url = typeof verified.checkout_url === "string" ? verified.checkout_url :

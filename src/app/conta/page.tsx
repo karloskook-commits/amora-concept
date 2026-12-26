@@ -13,6 +13,7 @@ export default function AccountPage() {
   const [orders,setOrders] = useState<Order[]>([]);
   const [addresses,setAddresses] = useState<Address[]>([]);
   const [message,setMessage] = useState("");
+  const [liveMessageId,setLiveMessageId] = useState("");
   const [loading,setLoading] = useState(true);
   const [checking,setChecking] = useState("");
   const [cancelId,setCancelId] = useState("");
@@ -21,7 +22,7 @@ export default function AccountPage() {
   useEffect(() => {
     const controller = new AbortController();
     const options = { cache: "no-store" as const, signal: controller.signal };
-    setLoading(true); setMessage("");
+    setLoading(true); setMessage(""); setLiveMessageId("");
     async function load() {
       try {
         const r = await fetch("/api/auth/me", options), data = await r.json();
@@ -74,7 +75,7 @@ export default function AccountPage() {
     return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
   }, [loading, user, pendingLive, checking]);
   async function check(id: string) {
-    setChecking(id);setMessage("");
+    setChecking(id);setMessage("");setLiveMessageId("");
     try {
       const r = await fetch(`/api/payments/test/${id}`,{method:"POST"});
       const d = await r.json();
@@ -86,7 +87,7 @@ export default function AccountPage() {
   }
   async function liveAction(id: string, action: "check" | "resume" | "cancel") {
     if (checking) return;
-    setChecking(id); setMessage(""); setCancelId("");
+    setChecking(id); setMessage(""); setLiveMessageId(""); setCancelId("");
     try {
       const r = await fetch("/api/payments/live/" + id, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action })
@@ -99,9 +100,11 @@ export default function AccountPage() {
         if (action === "resume" && typeof d.checkoutUrl === "string") next[id] = d.checkoutUrl;
         return next;
       });
+      setLiveMessageId(id);
       setMessage(d.review || d.paymentStatus === "REVISAO" ? "Pagamento em conferência. Não pague novamente; fale com a loja." :
         d.paymentStatus === "APROVADO" ? "Pagamento confirmado!" :
         d.status === "CANCELADO" ? "Pedido encerrado pelo Mercado Pago." :
+        d.paymentStatus === "PENDENTE" && d.paymentMethod === "PIX" ? "Aguardando pagamento via Pix. Se já pagou, aguarde a confirmação automática. Não pague novamente." :
         d.checkoutUrl ? "Checkout disponível no pedido. Clique em Pagar com Mercado Pago." :
         "Aguardando confirmação automática do Mercado Pago.");
       if (action === "resume" && typeof d.checkoutUrl === "string" && d.checkoutUrl)
@@ -109,12 +112,17 @@ export default function AccountPage() {
     } catch(e) { setMessage(e instanceof Error ? e.message : "Falha ao consultar pagamento."); }
     finally { setChecking(""); }
   }
+  const messageOrder = orders.find(o => o.id === liveMessageId);
+  const feedback = !messageOrder ? message :
+    messageOrder.paymentStatus === "APROVADO" ? "Pagamento confirmado!" :
+    messageOrder.paymentStatus === "REVISAO" ? "Pagamento em conferência. Não pague novamente; fale com a loja." :
+    messageOrder.status === "CANCELADO" ? "Pedido encerrado pelo Mercado Pago." : message;
   if (loading) return <section className="section page-container"><h1>Minha conta</h1><p role="status">Carregando...</p></section>;
   if (!user) return <section className="section page-container"><h1>Minha conta</h1>{message && <p role="alert">{message}</p>}<p>Entre para consultar seus pedidos e endereços.</p><Link className="button" href="/login">Entrar</Link></section>;
   return <section className="section page-container">
     <nav aria-label="Localização atual" style={{ marginBottom: 20 }}><Link href="/">Início</Link> › <span aria-current="page">Minha conta</span></nav>
     <span className="eyebrow">ÁREA DO CLIENTE</span><h1 className="page-title">Olá, {user.name}</h1>
-    {message && <p className="notice-card" role="status">{message} <button type="button" className="button button-outline button-small" onClick={() => setRetry(n=>n+1)}>Atualizar conta</button></p>}
+    {feedback && <p className="notice-card" role="status">{feedback} <button type="button" className="button button-outline button-small" onClick={() => setRetry(n=>n+1)}>Atualizar conta</button></p>}
     <nav aria-label="Seções da minha conta" style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20 }}>
       <Link className="button button-outline" href="#pedidos">Meus pedidos</Link>
       <Link className="button button-outline" href="#enderecos">Meus endereços</Link>
@@ -131,6 +139,8 @@ export default function AccountPage() {
         {o.status === "TESTE" && <><small>Simulação: não será enviada.</small><button type="button" className="button button-outline button-small" disabled={!!checking || !o.mpPreferenceId} onClick={()=>check(o.id)}>{checking===o.id ? "Consultando..." : "Consultar resultado do teste"}</button></>}
         {o.id.startsWith("mp-live-") && <>
           <small>Pagamento: {labelOf(o.paymentStatus)}{o.paymentMethod ? " · " + labelOf(o.paymentMethod) : ""}</small>
+          {o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && o.paymentMethod === "PIX" &&
+            <small>Aguardando pagamento via Pix. Se já pagou, aguarde a confirmação automática; não pague novamente.</small>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
             {o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && <>
               <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "resume")}>Pagar / retomar pagamento</button>

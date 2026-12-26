@@ -130,11 +130,36 @@ async function main() {
   assert.equal(await stock(),3);
   assert.equal(counter,1);
   console.log("Order real inicial sem campos opcionais: retomada da mesma cobranca, sem baixa adicional.");
+  // Reproduce the observed production Pix response and its old REVIEW marker.
+  const waiting = update(rid, { status: "action_required", status_detail: "waiting_transfer",
+    total_paid_amount: undefined, transactions: { payments: [{
+      status: "action_required", status_detail: "waiting_transfer", amount: "240",
+      payment_method: { id: "pix", type: "bank_transfer" },
+    }] } });
+  const current = await p.order.findUniqueOrThrow({ where: { id: d1.id } });
+  const prior = JSON.parse(current.addressSnapshot);
+  prior._mp.lastUpdated = Date.parse(String(waiting.last_updated_date));
+  prior._mp.lastDecision = "REVIEW";
+  prior._mp.review = true;
+  const pendingReview = await p.order.update({
+    where: { id: d1.id }, data: { addressSnapshot: JSON.stringify(prior) }, include: { items: true },
+  });
+  const resumedPix = await resumeLiveOrder(p, pendingReview, config, provider, true);
+  assert.equal(resumedPix.review, false);
+  assert.equal(resumedPix.paymentStatus, "PENDENTE");
+  assert.equal(resumedPix.paymentMethod, "PIX");
+  assert.ok("checkoutUrl" in resumedPix && resumedPix.checkoutUrl);
+  assert.equal(await stock(), 3);
+  assert.equal(counter, 1);
+  console.log("Pix aguardando transferencia: revisao anterior removida, mesma cobranca e estoque reservado.");
   const old=remotes.get(rid)!;
   await assert.rejects(()=>applyLiveRemote(p,{...old,total_amount:"1.00"},config,rid));
   await assert.rejects(()=>applyLiveRemote(p,{...old,user_id:"999"},config,rid));
-  const paid=update(rid,{status:"processed",status_detail:"accredited",total_paid_amount:"240.00"});
-  assert.equal((await applyLiveRemote(p,paid,config,rid))?.paymentStatus,"APROVADO");
+  const paid=update(rid,{status:"processed",status_detail:"accredited",total_paid_amount:"240.00",
+    transactions: { payments: [{ status: "processed", status_detail: "accredited", amount: "240", paid_amount: "240.00", payment_method: { id: "pix" } }] } });
+  const confirmed = await applyLiveRemote(p,paid,config,rid);
+  assert.equal(confirmed?.paymentStatus,"APROVADO");
+  assert.equal(confirmed?.paymentMethod,"PIX");
   await applyLiveRemote(p,paid,config,rid);
   assert.equal((await applyLiveRemote(p,old,config,rid))?.paymentStatus,"APROVADO");
   assert.equal(await stock(),3);

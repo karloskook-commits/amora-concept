@@ -82,3 +82,37 @@ test("order criada sem os campos opcionais e pendente e pode abrir checkout", ()
     { status: "expired", status_detail: "expired" },
   ]) assert.equal(liveDecision({ ...created, ...patch }, expected), "REVIEW");
 });
+
+const waitingPayment = { status: "action_required", status_detail: "waiting_transfer",
+  amount: "35.90", payment_method: { id: "pix" } };
+const waitingPix = { ...remote, status: "action_required", status_detail: "waiting_transfer",
+  total_paid_amount: undefined, transactions: { payments: [waitingPayment] } };
+
+test("Pix gerado aguardando transferencia com valores pagos ausentes e pendente", () => {
+  assert.equal(liveDecision(waitingPix, expected), "PENDING");
+  assert.equal(liveDecision({ ...waitingPix, total_paid_amount: "0.00",
+    transactions: { payments: [{ ...waitingPayment, paid_amount: "0" }] } }, expected), "PENDING");
+});
+
+test("Pix pendente exige tentativa coerente e nenhum valor pago", () => {
+  for (const patch of [
+    { transactions: undefined }, { transactions: { payments: [] } },
+    { transactions: { payments: [waitingPayment, waitingPayment] } },
+    { total_paid_amount: "1.00" }, { total_paid_amount: null }, { total_paid_amount: "-1" },
+    { transactions: { payments: [null] } },
+  ]) assert.equal(liveDecision({ ...waitingPix, ...patch }, expected), "REVIEW");
+  for (const patch of [
+    { amount: "35.89" }, { paid_amount: "1.00" }, { paid_amount: null }, { paid_amount: "-1" },
+    { payment_method: { id: "visa" } }, { payment_method: { id: "pix", type: "credit_card" } },
+    { status: "processed" }, { status_detail: "accredited" },
+  ]) assert.equal(liveDecision({ ...waitingPix, total_paid_amount: "0.00",
+    transactions: { payments: [{ ...waitingPayment, ...patch }] } }, expected), "REVIEW");
+});
+
+test("campos de Pix pendente nunca autorizam venda ou devolucao de estoque", () => {
+  for (const terminal of [
+    { status: "processed", status_detail: "accredited" },
+    { status: "canceled", status_detail: "canceled" },
+    { status: "expired", status_detail: "expired" },
+  ]) assert.equal(liveDecision({ ...waitingPix, ...terminal }, expected), "REVIEW");
+});
