@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { money } from "@/lib/money";
 import { paymentTestLabel } from "@/lib/payment-labels";
 import { labelOf } from "@/lib/format";
+import PixPaymentPanel from "@/components/PixPaymentPanel";
+import type { PixDetails } from "@/lib/mp-live-core";
 import AddressBook, { type Address } from "@/components/AddressBook";
 
 type User = { name: string; email: string; phone: string; active: boolean };
-type Order = { id: string; number: number; status: string; paymentStatus: string; paymentMethod?: string; totalCents: number; shippingCents: number; shippingName: string; mpPreferenceId?: string; createdAt: string; items: { productName: string; size: string; color: string; quantity: number }[] };
+type Order = { id: string; number: number; status: string; paymentStatus: string; paymentMethod?: string; paymentChannel?: "pro" | "pix"; paymentReview?: boolean; totalCents: number; shippingCents: number; shippingName: string; mpPreferenceId?: string; createdAt: string; items: { productName: string; size: string; color: string; quantity: number }[] };
 export default function AccountPage() {
   const [user,setUser] = useState<User | null>(null);
   const [orders,setOrders] = useState<Order[]>([]);
@@ -18,11 +20,12 @@ export default function AccountPage() {
   const [checking,setChecking] = useState("");
   const [cancelId,setCancelId] = useState("");
   const [liveLinks,setLiveLinks] = useState<Record<string,string>>({});
+  const [pixPanels,setPixPanels] = useState<Record<string,PixDetails>>({});
   const [retry,setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const options = { cache: "no-store" as const, signal: controller.signal };
-    setLoading(true); setMessage(""); setLiveMessageId("");
+    setLoading(true); setMessage(""); setLiveMessageId(""); setPixPanels({});
     async function load() {
       try {
         const r = await fetch("/api/auth/me", options), data = await r.json();
@@ -94,22 +97,28 @@ export default function AccountPage() {
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Não foi possível consultar a cobrança.");
-      setOrders(old => old.map(o => o.id === id ? { ...o, status: d.status, paymentStatus: d.paymentStatus, paymentMethod: d.paymentMethod } : o));
+      setOrders(old => old.map(o => o.id === id ? { ...o, status: d.status, paymentStatus: d.paymentStatus, paymentMethod: d.paymentMethod, paymentReview: d.review === true } : o));
       setLiveLinks(old => {
         const next = { ...old }; delete next[id];
         if (action === "resume" && typeof d.checkoutUrl === "string") next[id] = d.checkoutUrl;
+        return next;
+      });
+      setPixPanels(old => {
+        const next = { ...old }; delete next[id];
+        if (d.pix && !d.review && d.paymentStatus === "PENDENTE") next[id] = d.pix;
         return next;
       });
       setLiveMessageId(id);
       setMessage(d.review || d.paymentStatus === "REVISAO" ? "Pagamento em conferência. Não pague novamente; fale com a loja." :
         d.paymentStatus === "APROVADO" ? "Pagamento confirmado!" :
         d.status === "CANCELADO" ? "Pedido encerrado pelo Mercado Pago." :
+        d.notice ? d.notice :
         d.paymentStatus === "PENDENTE" && d.paymentMethod === "PIX" ? "Aguardando pagamento via Pix. Se já pagou, aguarde a confirmação automática. Não pague novamente." :
         d.checkoutUrl ? "Checkout disponível no pedido. Clique em Pagar com Mercado Pago." :
         "Aguardando confirmação automática do Mercado Pago.");
       if (action === "resume" && typeof d.checkoutUrl === "string" && d.checkoutUrl)
         window.location.assign(d.checkoutUrl);
-    } catch(e) { setMessage(e instanceof Error ? e.message : "Falha ao consultar pagamento."); }
+    } catch(e) { setPixPanels(old => { const next = {...old}; delete next[id]; return next; }); setMessage(e instanceof Error ? e.message : "Falha ao consultar pagamento."); }
     finally { setChecking(""); }
   }
   const messageOrder = orders.find(o => o.id === liveMessageId);
@@ -143,7 +152,7 @@ export default function AccountPage() {
             <small>Aguardando pagamento via Pix. Se já pagou, aguarde a confirmação automática; não pague novamente.</small>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
             {o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && <>
-              <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "resume")}>Pagar / retomar pagamento</button>
+              <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "resume")}>{o.paymentChannel === "pix" ? "Ver QR Code / Pix" : o.paymentMethod === "PIX" ? "Consultar Pix anterior" : "Pagar / retomar pagamento"}</button>
               {liveLinks[o.id] && <a className="button button-small" href={liveLinks[o.id]}>Pagar com Mercado Pago</a>}
               {cancelId !== o.id ? <button type="button" className="button button-outline button-small" disabled={!!checking || !o.mpPreferenceId} onClick={() => setCancelId(o.id)}>Solicitar cancelamento</button> : <>
                 <span>Cancelar esta compra?</span>
@@ -153,6 +162,8 @@ export default function AccountPage() {
             </>}
             <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "check")}>{checking===o.id ? "Consultando..." : "Consultar pagamento"}</button>
           </div>
+          {o.paymentChannel === "pix" && o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && !o.paymentReview && pixPanels[o.id] &&
+            <PixPaymentPanel pix={pixPanels[o.id]} totalCents={o.totalCents}/>}
         </>}
       </div><strong>{money(o.totalCents)}</strong></div>) : <p>Você ainda não realizou pedidos.</p>}
     </div>

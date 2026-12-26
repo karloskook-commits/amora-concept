@@ -4,7 +4,7 @@ import { currentUser, requireAdmin } from "@/lib/auth";
 import { loadCheckout, orderInput } from "@/lib/shipping";
 import { matchQuote, readQuote } from "@/lib/shipping-core";
 import { storeShipping } from "@/lib/shipping-config";
-import { legacyCheckoutBlocked } from "@/lib/mp-live-config";
+import { legacyCheckoutBlocked, orderChannel } from "@/lib/mp-live-config";
 
 export async function GET(request: NextRequest) {
   const admin = await requireAdmin();
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
     include: { items: true, user: { select: { name: true, email: true } } },
     orderBy: { createdAt: "desc" },
   });
-  return NextResponse.json({ orders }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ orders: orders.map(order => ({ ...order, paymentChannel: order.id.startsWith("mp-live-") ? orderChannel(order.addressSnapshot) : null, paymentReview: order.id.startsWith("mp-live-") && JSON.parse(order.addressSnapshot)?._mp?.review === true })) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: NextRequest) {

@@ -4,7 +4,7 @@ export function proxy(request:NextRequest) {
   // Health has no store data and the payment endpoint authenticates its own
   // signature, independently of the temporary storefront preview password.
   const pathname = request.nextUrl.pathname;
-  if (pathname === "/api/health" || pathname === "/api/payments/live/webhook") return NextResponse.next();
+  if (pathname === "/api/health" || pathname === "/api/payments/live/webhook" || pathname === "/api/payments/live/pix/webhook") return NextResponse.next();
   const decision=previewDecision(process.env,request.headers.get("authorization"));
   if(decision==="allow") return NextResponse.next();
   return new NextResponse(decision==="maintenance" ? "Amora Concept — em preparação." : "Área de prévia privada.", {

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { currentUser } from "@/lib/auth";
-import { liveConfig, liveCheckoutEnabled, legacyCheckoutBlocked } from "@/lib/mp-live-config";
+import { paymentConfig, paymentEnabled, liveCheckoutEnabled, pixCheckoutEnabled, legacyCheckoutBlocked } from "@/lib/mp-live-config";
 import { liveProvider } from "@/lib/mp-live-provider";
 import { localLiveId } from "@/lib/mp-live-core";
 import { reserveLiveDraft, resumeLiveOrder } from "@/lib/mp-live-order";
@@ -15,18 +15,18 @@ export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "no-store" };
 
 export async function GET() {
-  return NextResponse.json({ enabled: liveCheckoutEnabled(), blockLegacy: legacyCheckoutBlocked() }, { headers });
+  return NextResponse.json({ enabled: liveCheckoutEnabled(), pixEnabled: pixCheckoutEnabled(), blockLegacy: legacyCheckoutBlocked() }, { headers });
 }
 
 export async function POST(request: NextRequest) {
-  const config = liveConfig();
-  if (!config || !liveCheckoutEnabled()) return NextResponse.json({ error: "Pagamento real ainda não habilitado." }, { status: 503, headers });
-  if (request.headers.get("origin") !== config.origin) return NextResponse.json({ error: "Origem inválida." }, { status: 403 });
   const user = await currentUser();
   if (!user?.active) return NextResponse.json({ error: "Entre na sua conta para comprar." }, { status: 401 });
-  const parse = orderInput.and(z.object({ attemptId: z.uuid() })).safeParse(await request.json().catch(() => null));
+  const parse = orderInput.and(z.object({ attemptId: z.uuid(), channel: z.enum(["pro", "pix"]).default("pro") })).safeParse(await request.json().catch(() => null));
   if (!parse.success) return NextResponse.json({ error: "Confira a sacola e recalcule o frete." }, { status: 400 });
   const data = parse.data;
+  const config = paymentConfig(data.channel);
+  if (!config || !paymentEnabled(data.channel)) return NextResponse.json({ error: "Pagamento real ainda não habilitado." }, { status: 503, headers });
+  if (request.headers.get("origin") !== config.origin) return NextResponse.json({ error: "Origem inválida." }, { status: 403 });
   const id = localLiveId(user.id, data.attemptId);
   const provider = liveProvider(config);
   // Existing IDs and pending reservations are recovered through the owner's
@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
         totalCents: checkout.subtotal + quote.option.priceCents, shippingProvider: quote.option.provider,
         shippingName: quote.option.serviceName, shippingMinDays: quote.option.minDays, shippingMaxDays: quote.option.maxDays,
         addressSnapshot: JSON.stringify(address), items: checkout.orderLines,
-      }, user.email, config);
+      }, user.email, config, data.channel === "pro" && pixCheckoutEnabled());
     }, { maxWait: 10000, timeout: 15000 });
     if (reserved.reused) return NextResponse.json({ error: "Esta tentativa já existe. Consulte Meus pedidos." }, { status: 409 });
     try {
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
       // A local reservation has committed. The remote creation might also have
       // succeeded; never release stock or create another order just on timeout.
       return NextResponse.json({ id: reserved.order.id, number: reserved.order.number,
-        status: reserved.order.status, paymentStatus: reserved.order.paymentStatus, totalCents: reserved.order.totalCents,
+        channel: data.channel, status: reserved.order.status, paymentStatus: reserved.order.paymentStatus, totalCents: reserved.order.totalCents,
         notice: "Pedido reservado. Consulte Meus pedidos para recuperar a cobrança com segurança." }, { status: 202, headers });
     }
   } catch (err) {

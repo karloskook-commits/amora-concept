@@ -2,7 +2,7 @@ import { idempotencyKey, amount } from "./mp-test-core";
 import { validRealOrderReference } from "./inventory-rules";
 import type { LiveConfig } from "./mp-live-config";
 
-export type LiveChargeDraft = { id: string; number: number; email: string; totalCents: number; shippingCents: number;
+export type LiveChargeDraft = { id: string; number: number; email: string; totalCents: number; shippingCents: number; excludePix?: boolean;
   items: { productName: string; quantity: number; unitCents: number }[] };
 
 export function buildLivePayload(order: LiveChargeDraft, origin: string) {
@@ -18,9 +18,19 @@ export function buildLivePayload(order: LiveChargeDraft, origin: string) {
     total_amount: amount(order.totalCents), external_reference: order.id,
     payer: { email: order.email }, description: "Amora Concept #" + order.number,
     items, expiration_time: "P1D",
-    config: { online: { success_url: back, failure_url: back, pending_url: back,
+    config: { ...(order.excludePix ? { payment_method: { not_allowed_types: ["bank_transfer"] } } : {}), online: { success_url: back, failure_url: back, pending_url: back,
       auto_return: "all", retries: { allowed: false } } },
   };
+}
+
+export function buildPixPayload(order: LiveChargeDraft, origin: string) {
+  // The same server-side item and freight validation applies.
+  const validated = buildLivePayload(order, origin);
+  return { type: "online", processing_mode: "automatic",
+    total_amount: validated.total_amount, external_reference: order.id,
+    payer: { email: order.email },
+    transactions: { payments: [{ amount: validated.total_amount,
+      payment_method: { id: "pix", type: "bank_transfer" } }] } };
 }
 
 export function liveProvider(config: LiveConfig, fetcher: typeof fetch = fetch) {
@@ -50,7 +60,7 @@ export function liveProvider(config: LiveConfig, fetcher: typeof fetch = fetch) 
       if (raw?.site_id !== "MLB" || String(raw.id) !== config.sellerId) throw new Error("A credencial não pertence à conta brasileira configurada.");
     },
     create(order: LiveChargeDraft) {
-      return request("/v1/orders", "POST", buildLivePayload(order, config.origin), idempotencyKey(order.id));
+      return request("/v1/orders", "POST", (config.channel === "pix" ? buildPixPayload(order, config.origin) : buildLivePayload(order, config.origin)), idempotencyKey(order.id));
     },
     get(id: string) { return request(orderPath(id), "GET"); },
     cancel(id: string) { return request(orderPath(id) + "/cancel", "POST", undefined, idempotencyKey("cancel:" + id)); },

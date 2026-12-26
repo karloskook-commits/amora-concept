@@ -10,6 +10,7 @@ export type LiveOrderIdentity = {
   sellerId: string;
   applicationId: string;
   remoteId?: string;
+  channel?: "pro" | "pix";
 };
 
 function obj(value: unknown): Record<string, unknown> {
@@ -38,18 +39,21 @@ export function verifyLiveOrder(raw: unknown, expected: LiveOrderIdentity) {
       typeof remote.id !== "string" || !validRealOrderReference(remote.id) ||
       (expected.remoteId && remote.id !== expected.remoteId) ||
       remote.external_reference !== expected.localId ||
-      remote.type !== "online" || remote.processing_mode !== "manual" ||
-      remote.currency !== "BRL" || remote.country_code !== "BRA" ||
+      remote.type !== "online" || remote.processing_mode !== (expected.channel === "pix" ? "automatic" : "manual") ||
+      (expected.channel === "pix" ? (remote.currency !== undefined && remote.currency !== "BRL") : remote.currency !== "BRL") ||
+      remote.country_code !== "BRA" || remote.live_mode === false ||
       providerId(remote.user_id) !== expected.sellerId ||
       providerId(integration.application_id) !== expected.applicationId ||
       remoteMoneyCents(remote.total_amount) !== expected.totalCents) {
     throw new Error("Order real não corresponde à loja, aplicação, moeda ou pedido esperado.");
   }
+  if (expected.channel === "pix") verifiedPixPayment(remote, expected.totalCents);
   return remote as Record<string, unknown> & { id: string };
 }
 
 // Only export a real Checkout Pro address for the explicitly verified order.
 export function liveCheckoutUrl(raw: unknown, expected: LiveOrderIdentity) {
+  if (expected.channel === "pix") throw new Error("Pix direto não utiliza checkout externo.");
   const remote = verifyLiveOrder(raw, expected);
   if (typeof remote.checkout_url !== "string") throw new Error("Endereço de pagamento indisponível.");
   const url = new URL(remote.checkout_url);
@@ -99,6 +103,25 @@ export type LiveDecision = "PENDING" | "APPROVE" | "RELEASE_CANCELED" | "RELEASE
 export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDecision {
   const remote = verifyLiveOrder(raw, expected);
   const paid = remoteMoneyCents(remote.total_paid_amount);
+  if (expected.channel === "pix") {
+    const { payment } = verifiedPixPayment(remote, expected.totalCents);
+    const txPaid = remoteMoneyCents(payment.paid_amount);
+    if (remote.status === "processed" && remote.status_detail === "accredited")
+      return paid === expected.totalCents && txPaid === expected.totalCents &&
+        payment.status === "processed" && payment.status_detail === "accredited" ? "APPROVE" : "REVIEW";
+    // Terminal status must agree at both levels and prove zero paid.
+    if (paid === 0 && (payment.paid_amount === undefined || txPaid === 0)) {
+      if (remote.status === "canceled" && remote.status_detail === "canceled" &&
+          payment.status === "canceled" && payment.status_detail === "canceled") return "RELEASE_CANCELED";
+      if (["canceled", "failed", "expired"].includes(String(remote.status)) && remote.status_detail === "expired" &&
+          ["canceled", "failed", "expired"].includes(String(payment.status)) && payment.status_detail === "expired") return "RELEASE_EXPIRED";
+    }
+    if (isWaitingPixTransfer(remote, expected.totalCents)) return "PENDING";
+    if (remote.status === "processing" && payment.status === "processing" &&
+        (remote.total_paid_amount === undefined || paid === 0) &&
+        (payment.paid_amount === undefined || txPaid === 0)) return "PENDING";
+    return "REVIEW";
+  }
   if (remote.status === "processed" && remote.status_detail === "accredited") {
     return paid === expected.totalCents ? "APPROVE" : "REVIEW";
   }
@@ -119,4 +142,37 @@ export function liveDecision(raw: unknown, expected: LiveOrderIdentity): LiveDec
   }
   // Refunds, disputes, unknown/missing states and failed attempts need reconciliation.
   return "REVIEW";
+}
+
+export function verifiedPixPayment(raw: Record<string, unknown>, totalCents: number) {
+  const payments = obj(raw.transactions).payments;
+  if (!Array.isArray(payments) || payments.length !== 1) throw new Error("Transação Pix divergente.");
+  const payment = obj(payments[0]);
+  const method = obj(payment.payment_method);
+  if (typeof payment.id !== "string" || !/^PAY[A-Z0-9]{8,100}$/.test(payment.id) ||
+      method.id !== "pix" || method.type !== "bank_transfer" ||
+      remoteMoneyCents(payment.amount) !== totalCents) throw new Error("Transação Pix divergente.");
+  let ticketUrl: string | undefined;
+  if (method.ticket_url !== undefined) {
+    if (typeof method.ticket_url !== "string") throw new Error("Ticket Pix inválido.");
+    const u = new URL(method.ticket_url);
+    if (u.protocol !== "https:" || u.hostname !== "www.mercadopago.com.br" ||
+        u.username || u.password || u.port || u.hash || !/^\/payments\/\d+\/ticket$/.test(u.pathname))
+      throw new Error("Ticket Pix não pertence à produção.");
+    ticketUrl = u.href;
+  }
+  return { payment, method, ticketUrl, paymentId: payment.id };
+}
+export type PixDetails = { code: string; imageBase64?: string; expiresAt?: string; ticketUrl?: string };
+export function pixDetails(raw: Record<string, unknown>, totalCents: number): PixDetails | undefined {
+  if (!isWaitingPixTransfer(raw, totalCents)) return;
+  const { payment, method, ticketUrl } = verifiedPixPayment(raw, totalCents);
+  const code = method.qr_code;
+  if (typeof code !== "string" || !/^000201[ -~]{20,2000}$/.test(code)) return;
+  const image = method.qr_code_base64;
+  const imageBase64 = typeof image === "string" && image.length < 600000 &&
+    /^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(image) ? image : undefined;
+  const date = typeof payment.date_of_expiration === "string" ? Date.parse(payment.date_of_expiration) : NaN;
+  if (Number.isFinite(date) && date <= Date.now()) return;
+  return { code, imageBase64, ticketUrl, expiresAt: Number.isFinite(date) ? new Date(date).toISOString() : undefined };
 }

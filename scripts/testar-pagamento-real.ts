@@ -148,7 +148,7 @@ async function main() {
   assert.equal(resumedPix.review, false);
   assert.equal(resumedPix.paymentStatus, "PENDENTE");
   assert.equal(resumedPix.paymentMethod, "PIX");
-  assert.ok("checkoutUrl" in resumedPix && resumedPix.checkoutUrl);
+  assert.ok(!("checkoutUrl" in resumedPix));
   assert.equal(await stock(), 3);
   assert.equal(counter, 1);
   console.log("Pix aguardando transferencia: revisao anterior removida, mesma cobranca e estoque reservado.");
@@ -191,6 +191,42 @@ async function main() {
   await applyLiveRemote(p,expires,config,rid3);
   assert.equal(await stock(),3);
   console.log("3. Resposta perdida preservou reserva; evento recuperou ID; expiracao restituiu estoque uma unica vez.");
+
+  const pixConfig: LiveConfig = {...config, channel:"pix", applicationId:"456789"};
+  const d4 = draft(users[2],"direct-pix",1);
+  const direct = await p.$transaction(tx=>reserveLiveDraft(tx,d4,users[2].email,pixConfig),txOptions);
+  assert.equal(await stock(),2);
+  await assert.rejects(()=>reserve(draft(users[2],"duplicate-pro",1),users[2]));
+  const pixId="ORDDIRECTPIXFAKE001";
+  const method={id:"pix",type:"bank_transfer",ticket_url:"https://www.mercadopago.com.br/payments/987654321/ticket?hash=fixture",qr_code:"000201FAKEPIXNOTPAYABLE000000000000000000000000"};
+  const payment={id:"PAYDIRECTPIXFAKE001",amount:"120.00",status:"action_required",status_detail:"waiting_transfer",payment_method:method};
+  let pixRemote:Remote={id:pixId,external_reference:d4.id,type:"online",processing_mode:"automatic",user_id:pixConfig.sellerId,
+    integration_data:{application_id:pixConfig.applicationId},country_code:"BRA",total_amount:"120.00",
+    status:"action_required",status_detail:"waiting_transfer",last_updated_date:new Date(++now).toISOString(),transactions:{payments:[payment]}};
+  let createdPix=0;
+  const pixProvider:ReturnType<typeof liveProvider> = {
+    async assertSeller(){}, async create(){createdPix++;return {id:pixId};},
+    async get(){return pixRemote;}, async cancel(){throw new Error("not used");}
+  };
+  await assert.rejects(()=>applyLiveRemote(p,pixRemote,config,pixId));
+  await assert.rejects(()=>applyLiveRemote(p,{...pixRemote,transactions:{payments:[{...payment,payment_method:{...method,ticket_url:"https://www.mercadopago.com.br/sandbox/payments/1/ticket"}}]}},pixConfig,pixId));
+  const pixOpened=await resumeLiveOrder(p,direct.order,pixConfig,pixProvider,true);
+  assert.equal("pix" in pixOpened && pixOpened.pix?.code,method.qr_code);
+  assert.equal("checkoutUrl" in pixOpened,false);
+  const pixLinked=await p.order.findUniqueOrThrow({where:{id:d4.id},include:{items:true}});
+  assert.equal(pixLinked.mpPreferenceId,pixId);
+  assert.equal(pixLinked.addressSnapshot.includes(method.qr_code),false);
+  const pixAgain=await resumeLiveOrder(p,pixLinked,pixConfig,pixProvider,true);
+  assert.ok("pix" in pixAgain && pixAgain.pix);
+  assert.equal(createdPix,1);
+  assert.equal(await stock(),2);
+  pixRemote={...pixRemote,status:"processed",status_detail:"accredited",total_paid_amount:"120.00",last_updated_date:new Date(++now).toISOString(),
+    transactions:{payments:[{...payment,status:"processed",status_detail:"accredited",paid_amount:"120.00",payment_method:{id:"pix",type:"bank_transfer"}}]}};
+  const approvedPix=await applyLiveRemote(p,pixRemote,pixConfig,pixId);
+  assert.equal(approvedPix?.paymentStatus,"APROVADO");
+  await applyLiveRemote(p,pixRemote,pixConfig,pixId);
+  assert.equal(await stock(),2);
+  console.log("4. Pix direto: sandbox recusado, mesmo QR recuperado, aprovação automática, duas integrações isoladas.");
   console.log("OK: checkout real validado com provedor FICTICIO. Nenhuma cobranca real ou dado da loja foi utilizado.");
 }
 main().catch(error=>{console.error(error); process.exitCode=1;}).finally(async()=>{
