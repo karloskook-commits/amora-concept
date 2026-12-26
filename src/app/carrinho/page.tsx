@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useCart } from "@/components/CartProvider";
 import { money } from "@/lib/money";
+import { startVisiblePolling } from "@/lib/visible-polling";
 import { paymentTestLabel } from "@/lib/payment-labels";
 import { formatAddressZip } from "@/lib/address-input";
 import AddressBook, { type Address } from "@/components/AddressBook";
@@ -247,19 +248,17 @@ export default function CartPage() {
 
   const pendingPixId = liveRegistered?.channel === "pix" && liveRegistered.paymentStatus === "PENDENTE" ? liveRegistered.id : "";
   useEffect(() => {
-    if (!pendingPixId) return;
-    const abort = new AbortController();
-    const timer = window.setInterval(async () => {
-      try {
-        const r = await fetch("/api/orders?mine=1", { cache: "no-store", signal: abort.signal });
-        const d = await r.json();
-        const o = r.ok && Array.isArray(d.orders) ? d.orders.find((v: { id: string }) => v.id === pendingPixId) : null;
-        if (o && (o.paymentStatus !== "PENDENTE" || o.paymentReview) && !abort.signal.aborted)
-          setLiveRegistered(old => old?.id === pendingPixId ? { ...old, paymentStatus: o.paymentStatus, review: o.paymentReview, pix: undefined } : old);
-      } catch { /* Manual check remains available. */ }
-    }, 5000);
-    return () => { abort.abort(); window.clearInterval(timer); };
-  }, [pendingPixId]);
+    if (!pendingPixId || paymentChecking) return;
+    return startVisiblePolling(async signal => {
+      const r = await fetch("/api/orders?mine=1", { cache: "no-store", signal });
+      const d = await r.json();
+      const o = r.ok && Array.isArray(d.orders) ? d.orders.find((v: { id: string }) => v.id === pendingPixId) : null;
+      if (o && (o.paymentStatus !== "PENDENTE" || o.paymentReview) && !signal.aborted) {
+        setLiveRegistered(old => old?.id === pendingPixId ? { ...old, paymentStatus: o.paymentStatus, review: o.paymentReview, pix: undefined } : old);
+        setNotice(null);
+      }
+    });
+  }, [pendingPixId, paymentChecking]);
   async function checkLivePix() {
     if (!liveRegistered || paymentChecking) return;
     setPaymentChecking(true);

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { money } from "@/lib/money";
+import { startVisiblePolling } from "@/lib/visible-polling";
 import { paymentTestLabel } from "@/lib/payment-labels";
 import { labelOf } from "@/lib/format";
 import PixPaymentPanel from "@/components/PixPaymentPanel";
@@ -60,22 +61,19 @@ export default function AccountPage() {
     o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE");
   useEffect(() => {
     if (loading || !user || !pendingLive || checking) return;
-    const controller = new AbortController();
-    let timer: number | undefined;
-    const end = Date.now() + 120_000;
-    async function refresh() {
-      if (controller.signal.aborted || Date.now() >= end) return;
-      try {
-        if (document.visibilityState === "visible") {
-          const r = await fetch("/api/orders?mine=1", { cache: "no-store", signal: controller.signal });
-          const d = await r.json();
-          if (r.ok && Array.isArray(d.orders) && !controller.signal.aborted) setOrders(d.orders);
-        }
-      } catch { /* Manual check remains available if the connection fails. */ }
-      if (!controller.signal.aborted) timer = window.setTimeout(refresh, 5000);
-    }
-    timer = window.setTimeout(refresh, 5000);
-    return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+    return startVisiblePolling(async signal => {
+      const r = await fetch("/api/orders?mine=1", { cache: "no-store", signal });
+      const d = await r.json();
+      if (r.ok && Array.isArray(d.orders) && !signal.aborted) {
+        const list = d.orders as Order[];
+        setOrders(list);
+        // Retain only currently unpaid, verified Pix panels and checkout links.
+        const openIds = new Set(list.filter(o => o.status === "AGUARDANDO_PAGAMENTO" &&
+          o.paymentStatus === "PENDENTE" && !o.paymentReview).map(o => o.id));
+        setPixPanels(old => Object.fromEntries(Object.entries(old).filter(([id]) => openIds.has(id))));
+        setLiveLinks(old => Object.fromEntries(Object.entries(old).filter(([id]) => openIds.has(id))));
+      }
+    });
   }, [loading, user, pendingLive, checking]);
   async function check(id: string) {
     setChecking(id);setMessage("");setLiveMessageId("");
@@ -149,7 +147,8 @@ export default function AccountPage() {
         {o.id.startsWith("mp-live-") && <>
           <small>Pagamento: {labelOf(o.paymentStatus)}{o.paymentMethod ? " · " + labelOf(o.paymentMethod) : ""}</small>
           {o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && o.paymentMethod === "PIX" &&
-            <small>Aguardando pagamento via Pix. Se já pagou, aguarde a confirmação automática; não pague novamente.</small>}
+            <small role="status">Aguardando pagamento via Pix. Atualizamos o status automaticamente nesta página; se já pagou, não pague novamente.</small>}
+          {o.paymentStatus === "APROVADO" && <small role="status">Pagamento confirmado pelo Mercado Pago.</small>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
             {o.status === "AGUARDANDO_PAGAMENTO" && o.paymentStatus === "PENDENTE" && <>
               <button type="button" className="button button-outline button-small" disabled={!!checking} onClick={() => liveAction(o.id, "resume")}>{o.paymentChannel === "pix" ? "Ver QR Code / Pix" : o.paymentMethod === "PIX" ? "Consultar Pix anterior" : "Pagar / retomar pagamento"}</button>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { money } from "@/lib/money";
+import { startVisiblePolling } from "@/lib/visible-polling";
 import { paymentTestLabel } from "@/lib/payment-labels";
 import { labelOf } from "@/lib/format";
 import { allowedAdminTransitions } from "@/lib/admin-order-rules";
@@ -35,6 +36,16 @@ export default function AdminOrders() {
     finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, []);
+  // Keep the admin's list up to date even when a completely new order arrives.
+  // Pause polling during manual actions so a read cannot replace a newer result.
+  useEffect(() => {
+    if (loading || busy) return;
+    return startVisiblePolling(async signal => {
+      const r = await fetch("/api/orders", { cache: "no-store", signal });
+      const d = await r.json();
+      if (r.ok && Array.isArray(d.orders) && !signal.aborted) setOrders(d.orders);
+    }, 15000);
+  }, [loading, busy]);
   async function update(id: string, status: string) {
     setBusy(id); setMessage("");
     try {
