@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent, type ChangeEvent } from "react";
 import { useSession } from "@/components/SessionProvider";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { money } from "@/lib/money";
 import { parseReceiptMoney } from "@/lib/receipt-math";
 import styles from "./products.module.css";
@@ -19,6 +20,7 @@ const blankHeader=()=>({docType:"NFE",supplierName:"",supplierDocument:"",docNum
 const dateLabel=(iso:string)=>iso.split("-").reverse().join("/");
 
 export default function GoodsReceiptPanel({products,selection,onNewProduct,onSaved,active}:{products:CatalogProduct[];selection:{productId:string;token:number;fromNew?:boolean}|null;onNewProduct:()=>void;onSaved:()=>Promise<void>;active:boolean}) {
+  const askConfirm=useConfirm();
   const {request}=useSession();
   const [form,setForm]=useState(blankHeader);
   const [rows,setRows]=useState<Row[]>([]);
@@ -93,7 +95,7 @@ export default function GoodsReceiptPanel({products,selection,onNewProduct,onSav
 
   async function importXml(e:ChangeEvent<HTMLInputElement>){
     const file=e.target.files?.[0];e.target.value="";if(!file||busy)return;
-    if(rows.length&&!window.confirm("Substituir os itens do rascunho pelo XML? Nenhuma entrada foi confirmada."))return;
+    if(rows.length&&!(await askConfirm("Substituir os itens do rascunho pelo XML? Nenhuma entrada foi confirmada.", { confirmLabel: "Substituir", danger: true })))return;
     setBusy(true);setNotice(null);
     try{
       if(file.size>1_000_000)throw new Error("O XML deve ter até 1 MB.");
@@ -120,7 +122,7 @@ export default function GoodsReceiptPanel({products,selection,onNewProduct,onSav
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();if(busy)return;
     if(!rows.length||rows.some(r=>!r.variantId||!r.quantity)){setNotice({text:"Selecione as variações e informe as quantidades.",error:true});return;}
-    if(!window.confirm("Confirmar entrada e somar as quantidades ao estoque?"))return;
+    if(!(await askConfirm("Confirmar entrada e somar as quantidades ao estoque?", { confirmLabel: "Confirmar entrada" })))return;
     setBusy(true);setNotice(null);
     try{
       const payload={...form,supplierDocument:form.supplierDocument.replace(/\D/g,""),discountCents:amount(form.discount),freightCents:amount(form.freight),packagingCents:amount(form.packaging),otherCents:amount(form.other),installments:Number(form.installments),xml,pdfBase64:pdf,lines:rows.map(r=>({variantId:r.variantId,quantity:Number(r.quantity),unitCostCents:parseReceiptMoney(r.unitCost),xmlIndex:r.xmlIndex}))};
@@ -206,7 +208,7 @@ export default function GoodsReceiptPanel({products,selection,onNewProduct,onSav
           </div>
         </details>
         <button type="submit" className="button" disabled={busy||!rows.length||total===null}>{busy?"Processando...":"Confirmar entrada de mercadorias"}</button>
-        <button type="button" className="button button-outline" onClick={()=>{if(window.confirm("Limpar esta entrada não confirmada?")){reset();setNotice(null);}}}>Limpar rascunho</button>
+        <button type="button" className="button button-outline" onClick={async()=>{if(await askConfirm("Limpar esta entrada não confirmada?", { confirmLabel: "Limpar", danger: true })){reset();setNotice(null);}}}>Limpar rascunho</button>
       </fieldset>
     </form>
     <div className="panel-card stack-form">

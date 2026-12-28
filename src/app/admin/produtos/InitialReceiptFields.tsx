@@ -1,6 +1,7 @@
 "use client";
 import { useState, type ChangeEvent } from "react";
 import { useSession } from "@/components/SessionProvider";
+import { useConfirm } from "@/components/ConfirmDialog";
 import styles from "./products.module.css";
 
 export type InitialXml = {key:string;supplierName:string;supplierDocument:string;docNumber:string;series:string;purchaseDate:string;discountCents:number;freightCents:number;otherCents:number;totalCents:number;lines:{index:number;name:string;code:string;qty:number;unitCostCents:number;grossCents:number}[]};
@@ -9,6 +10,7 @@ export const initialHeader=()=>({docType:"NFE",docNumber:"",series:"",accessKey:
 export type InitialHeader=ReturnType<typeof initialHeader>;
 const cents=(v:number)=>(v/100).toFixed(2).replace(".",",");
 export default function InitialReceiptFields({header,setHeader,xmlData,onXml,onClearXml,onBusy}:{header:InitialHeader;setHeader:(v:InitialHeader)=>void;xmlData:InitialXml|null;onXml:(n:InitialXml)=>void;onClearXml:()=>void;onBusy:(v:boolean)=>void}){
+  const askConfirm=useConfirm();
   const {request}=useSession();
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
@@ -17,7 +19,7 @@ export default function InitialReceiptFields({header,setHeader,xmlData,onXml,onC
   const finish=()=>{setBusy(false);onBusy(false);};
   async function importXml(e:ChangeEvent<HTMLInputElement>){
     const f=e.target.files?.[0];e.target.value="";if(!f||busy)return;
-    if(!window.confirm("Importar o XML? As quantidades serão definidas pelos itens da nota e precisam ser vinculadas às variações abaixo."))return;
+    if(!(await askConfirm("Importar o XML? As quantidades serão definidas pelos itens da nota e precisam ser vinculadas às variações abaixo.", { confirmLabel: "Importar" })))return;
     start();
     try{
       if(f.size>1_000_000)throw new Error("XML deve ter até 1 MB.");

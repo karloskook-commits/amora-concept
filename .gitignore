@@ -55,6 +55,7 @@ next-env.d.ts
 # Amora: dados e credenciais privadas
 .env
 .env.*
+!.env.example
 *.db
 *.db-*
 *.sqlite
