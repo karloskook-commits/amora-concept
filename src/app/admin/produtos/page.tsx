@@ -7,6 +7,7 @@ import styles from "./products.module.css";
 import GoodsReceiptPanel from "./GoodsReceiptPanel";
 import InitialReceiptFields, { initialHeader, type InitialXml } from "./InitialReceiptFields";
 import { parseReceiptMoney } from "@/lib/receipt-math";
+import { ConfirmProvider, useConfirm } from "@/components/ConfirmDialog";
 
 type Brand = { id: string; name: string; prefix: string; nextNumber: number };
 type Management = {
@@ -54,6 +55,11 @@ function displayCents(value: string): number | null {
 }
 
 export default function AdminProducts() {
+  return <ConfirmProvider><AdminProductsContent /></ConfirmProvider>;
+}
+
+function AdminProductsContent() {
+  const askConfirm = useConfirm();
   const { request } = useSession();
   const [products, setProducts] = useState<Product[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -98,13 +104,13 @@ export default function AdminProducts() {
     if (productId) setReceiptSelection({productId, token: Date.now(), fromNew});
     setTimeout(() => (atItems ? document.getElementById("produtos-recebidos") : receiptRef.current)?.scrollIntoView({behavior:"smooth",block:"start"}), 80);
   }
-  function returnToReceipt() {
-    if (fromReceipt && !window.confirm("Voltar à entrada sem cadastrar esta roupa? Os itens e o documento da entrada serão preservados.")) return;
+  async function returnToReceipt() {
+    if (fromReceipt && !(await askConfirm("Voltar à entrada sem cadastrar esta roupa? Os itens e o documento da entrada serão preservados.", { confirmLabel: "Voltar à entrada" }))) return;
     if (fromReceipt) { resetForm(); setFromReceipt(false); setNotice(null); }
     showReceipt(undefined, true);
   }
-  function showNewProduct() {
-    if ((form.name || editingId) && !window.confirm("Descartar o rascunho do cadastro atual?")) return;
+  async function showNewProduct() {
+    if ((form.name || editingId) && !(await askConfirm("Descartar o rascunho do cadastro atual?", { confirmLabel: "Descartar", danger: true }))) return;
     resetForm();
     setNotice(null);
     setFromReceipt(true);
@@ -346,10 +352,11 @@ export default function AdminProducts() {
           {editingId && <p className={styles.editing}>Editando: {products.find(p => p.id === editingId)?.name || form.name}</p>}
           <fieldset disabled={locked} className="stack-form">
             {!editingId&&!fromReceipt&&<div className={styles.formSection}>
-              <label className="check-label"><input type="checkbox" checked={receiveNow} onChange={e=>{
-                if(!e.target.checked&&(initialXml||variants.some(v=>Number(v.stock)>0))&&!window.confirm("Descartar as quantidades e o documento desta entrada?"))return;
-                setReceiveNow(e.target.checked);
-                if(!e.target.checked){clearInitialXml();setReceiptHeader(initialHeader());}
+              <label className="check-label"><input type="checkbox" checked={receiveNow} onChange={async e=>{
+                const checked=e.target.checked;
+                if(!checked&&(initialXml||variants.some(v=>Number(v.stock)>0))&&!(await askConfirm("Descartar as quantidades e o documento desta entrada?", { confirmLabel: "Descartar", danger: true })))return;
+                setReceiveNow(checked);
+                if(!checked){clearInitialXml();setReceiptHeader(initialHeader());}
               }}/> Registrar a primeira entrada junto com o cadastro</label>
               <p className={styles.hint}>{receiveNow?"A roupa, o documento e o estoque serão salvos juntos.":"A roupa será cadastrada sem estoque; use Receber mercadorias quando receber mercadoria."}</p>
             </div>}
